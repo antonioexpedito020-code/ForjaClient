@@ -26,7 +26,7 @@ public class ForjaClientClient implements ClientModInitializer {
 		});
 
 		HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, ForjaClient.id("hud"),
-				(graphics, delta) -> draw(graphics));
+				ForjaClientClient::draw);
 	}
 
 	private static void draw(GuiGraphicsExtractor graphics) {
