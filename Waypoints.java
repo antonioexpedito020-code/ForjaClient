@@ -1,12 +1,9 @@
 package com.example.client;
 
 import com.example.ForjaClient;
-import com.mojang.blaze3d.platform.NativeImage;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.GuiPipeline;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.levelgen.Heightmap;
 
@@ -277,62 +274,80 @@ final class MapData {
 	}
 }
 
-// o mapa vira uma textura: um único desenho por quadro em vez de milhares
+// o mapa é montado em retângulos, juntando pontos da mesma cor, e refeito só quando algo muda
 final class MapView {
-	private final String name;
+	private record Rect(int x1, int y1, int x2, int y2, int color) {}
+
 	private final boolean round;
-	private DynamicTexture texture;
-	private int width, height;
+	private final int cell;
+	private final List<Rect> rects = new ArrayList<>();
 	private String last;
 	private long time;
 
-	MapView(String name, boolean round) {
-		this.name = name;
+	MapView(boolean round, int cell) {
 		this.round = round;
+		this.cell = cell;
 	}
 
 	void draw(GuiGraphicsExtractor g, int x, int y, int w, int h, double centerX, double centerZ, double pixelsPerBlock) {
-		if (texture == null || w != width || h != height) {
-			width = w;
-			height = h;
-			texture = new DynamicTexture(() -> "forjaclient " + name, new NativeImage(w, h, true));
-			Minecraft.getInstance().getTextureManager().register(ForjaClient.id(name), texture);
-			last = null;
-		}
-		String state = Math.floor(centerX * pixelsPerBlock) + " " + Math.floor(centerZ * pixelsPerBlock) + " " + pixelsPerBlock;
-		if (!state.equals(last) || System.currentTimeMillis() - time > 500) {
+		String state = Math.floor(centerX * pixelsPerBlock / cell) + " " + Math.floor(centerZ * pixelsPerBlock / cell)
+				+ " " + pixelsPerBlock + " " + w + " " + h;
+		if (!state.equals(last) || System.currentTimeMillis() - time > 1000) {
 			last = state;
 			time = System.currentTimeMillis();
-			update(centerX, centerZ, pixelsPerBlock);
+			update(w, h, centerX, centerZ, pixelsPerBlock);
 		}
-		g.blit(GuiPipeline.TEXTURED, ForjaClient.id(name), x, y, 0f, 0f, w, h, w, h);
+		for (Rect r : rects) g.fill(x + r.x1(), y + r.y1(), x + r.x2(), y + r.y2(), r.color());
 	}
 
-	private void update(double centerX, double centerZ, double ppb) {
-		NativeImage image = texture.getPixels();
-		int[] chunk = null;
-		int lastX = Integer.MIN_VALUE, lastZ = Integer.MIN_VALUE;
+	private void update(int width, int height, double centerX, double centerZ, double ppb) {
+		rects.clear();
+		// faixas da linha anterior, para juntar também na vertical
+		Map<Long, Rect> open = new HashMap<>();
 		double radius = width / 2.0;
-		for (int py = 0; py < height; py++) {
-			int bz = (int) Math.floor(centerZ + (py - height / 2.0) / ppb);
-			for (int px = 0; px < width; px++) {
-				if (round && Math.hypot(px + 0.5 - radius, py + 0.5 - radius) > radius) {
-					image.setPixel(px, py, 0);
-					continue;
-				}
-				int bx = (int) Math.floor(centerX + (px - width / 2.0) / ppb);
-				if (bx >> 4 != lastX || bz >> 4 != lastZ) {
-					lastX = bx >> 4;
-					lastZ = bz >> 4;
-					chunk = MapData.chunk(lastX, lastZ);
-				}
-				// o que ainda não foi explorado fica com um xadrez escuro
-				int color = chunk != null ? chunk[(bz & 15) * 16 + (bx & 15)]
-						: ((bx >> 4) + (bz >> 4) & 1) == 0 ? 0xFF14141A : 0xFF18181F;
-				image.setPixel(px, py, color);
+		for (int py = 0; py < height; py += cell) {
+			int bz = (int) Math.floor(centerZ + (py + cell / 2.0 - height / 2.0) / ppb);
+			int from = 0, to = width;
+			if (round) {
+				double dy = py + cell / 2.0 - radius;
+				int half = (int) Math.sqrt(Math.max(0, radius * radius - dy * dy));
+				from = (int) radius - half;
+				to = (int) radius + half;
 			}
+			Map<Long, Rect> next = new HashMap<>();
+			int start = from;
+			int color = 0;
+			for (int px = from; px < to; px += cell) {
+				int here = color((int) Math.floor(centerX + (px + cell / 2.0 - width / 2.0) / ppb), bz);
+				if (px != from && here != color) {
+					merge(open, next, start, px, py, Math.min(height, py + cell), color);
+					start = px;
+				}
+				color = here;
+			}
+			if (to > from) merge(open, next, start, to, py, Math.min(height, py + cell), color);
+			rects.addAll(open.values());
+			open = next;
 		}
-		texture.upload();
+		rects.addAll(open.values());
+	}
+
+	private static void merge(Map<Long, Rect> open, Map<Long, Rect> next, int x1, int x2, int y1, int y2, int color) {
+		long key = (long) x1 << 32 | x2;
+		Rect above = open.get(key);
+		if (above != null && above.color() == color) {
+			open.remove(key);
+			next.put(key, new Rect(x1, above.y1(), x2, y2, color));
+		} else {
+			next.put(key, new Rect(x1, y1, x2, y2, color));
+		}
+	}
+
+	private static int color(int bx, int bz) {
+		int[] chunk = MapData.chunk(bx >> 4, bz >> 4);
+		if (chunk != null) return chunk[(bz & 15) * 16 + (bx & 15)];
+		// o que ainda não foi explorado fica com um xadrez escuro
+		return ((bx >> 4) + (bz >> 4) & 1) == 0 ? 0xFF14141A : 0xFF18181F;
 	}
 }
 

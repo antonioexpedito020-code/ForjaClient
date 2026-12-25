@@ -138,7 +138,7 @@ public class MenuScreen extends Screen {
 
 	// mapa em tela cheia: arraste o terreno, rodinha dá zoom, dois cliques marcam, botão direito apaga
 	static final class BigMap extends Screen {
-		private final MapView view = new MapView("bigmap", false);
+		private final MapView view = new MapView(false, 3);
 		private double centerX, centerZ, zoom = 2;
 		private boolean started, follow = true;
 

@@ -68,7 +68,7 @@ public class ForjaClientClient implements ClientModInitializer {
 	static final Block[] BLOCKS = {INFO, KEYS, ARMOR, POINTS, MAP};
 
 	private static final int MAP_SIZE = 90;
-	private static final MapView MINIMAP = new MapView("minimap", true);
+	private static final MapView MINIMAP = new MapView(true, 1);
 
 	@Override
 	public void onInitializeClient() {
