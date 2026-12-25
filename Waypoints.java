@@ -49,6 +49,14 @@ final class Waypoints {
 		save();
 	}
 
+	static void addAt(int x, int z) {
+		int n = 1;
+		while (DATA.containsKey(world() + "|" + n)) n++;
+		int y = Minecraft.getInstance().player.getBlockY();
+		DATA.setProperty(world() + "|" + n, dimension() + ";" + x + ";" + y + ";" + z);
+		save();
+	}
+
 	static void clear() {
 		DATA.stringPropertyNames().stream().filter(k -> k.startsWith(world() + "|")).forEach(DATA::remove);
 		save();
@@ -81,6 +89,19 @@ final class Waypoints {
 			lines.add(name + ": " + x + " " + y + " " + z + " (" + dist + "m)");
 		}
 		return lines;
+	}
+
+	// {x, z, é a morte} dos pontos desta dimensão, para o minimapa
+	static List<int[]> points() {
+		List<int[]> points = new ArrayList<>();
+		String prefix = world() + "|";
+		for (String k : DATA.stringPropertyNames()) {
+			if (!k.startsWith(prefix)) continue;
+			String[] v = DATA.getProperty(k).split(";");
+			if (!v[0].equals(dimension())) continue;
+			points.add(new int[] {Integer.parseInt(v[1]), Integer.parseInt(v[3]), k.endsWith("|morte") ? 1 : 0});
+		}
+		return points;
 	}
 
 	private static void save() {
