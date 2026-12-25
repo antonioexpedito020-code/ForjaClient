@@ -57,6 +57,22 @@ final class Waypoints {
 		save();
 	}
 
+	// apaga o ponto desta dimensão que estiver a até "range" blocos do clique
+	static boolean removeNear(int x, int z, int range) {
+		String prefix = world() + "|";
+		for (String k : DATA.stringPropertyNames()) {
+			if (!k.startsWith(prefix)) continue;
+			String[] v = DATA.getProperty(k).split(";");
+			if (v[0].equals(dimension()) && Math.abs(Integer.parseInt(v[1]) - x) <= range
+					&& Math.abs(Integer.parseInt(v[3]) - z) <= range) {
+				DATA.remove(k);
+				save();
+				return true;
+			}
+		}
+		return false;
+	}
+
 	static void clear() {
 		DATA.stringPropertyNames().stream().filter(k -> k.startsWith(world() + "|")).forEach(DATA::remove);
 		save();

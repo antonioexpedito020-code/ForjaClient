@@ -1,7 +1,10 @@
 package com.example.client;
 
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 
 public class MenuScreen extends Screen {
@@ -35,9 +38,12 @@ public class MenuScreen extends Screen {
 		return Component.literal(name + ": " + (ForjaClientClient.OPTIONS.get(name) ? "ligado" : "desligado"));
 	}
 
+	// editor do HUD: arraste os blocos com o mouse, a rodinha muda o tamanho
 	static final class Adjust extends Screen {
-		private static int selected;
 		private final Screen parent;
+		private ForjaClientClient.Block selected = ForjaClientClient.INFO;
+		private boolean dragging;
+		private double offsetX, offsetY;
 
 		Adjust(Screen parent) {
 			super(Component.literal("Ajustar HUD"));
@@ -46,37 +52,99 @@ public class MenuScreen extends Screen {
 
 		@Override
 		protected void init() {
-			var b = ForjaClientClient.BLOCKS[selected];
-			int x = width / 2 - 100;
-			int y = height / 2 - 60;
-			add(x, y, 200, "Bloco: " + b.name, () -> selected = (selected + 1) % ForjaClientClient.BLOCKS.length);
-			add(x, y + 22, 98, "Cor: " + ForjaClientClient.COLOR_NAMES[b.color],
+			var b = selected;
+			int x = width / 2 - 152;
+			add(x, "Cor: " + ForjaClientClient.COLOR_NAMES[b.color],
 					() -> b.color = (b.color + 1) % ForjaClientClient.COLORS.length);
-			add(x + 102, y + 22, 98, "Tamanho: " + b.size + "%", () -> b.size = b.size >= 200 ? 50 : b.size + 25);
-			add(x, y + 44, 98, "Fundo: " + (b.background ? "sim" : "não"), () -> b.background = !b.background);
-			add(x + 102, y + 44, 98, "Restaurar", b::reset);
-			add(x + 75, y + 70, 50, "Cima", () -> b.y = Math.max(0, b.y - 8));
-			add(x + 20, y + 92, 50, "Esq.", () -> b.x = Math.max(0, b.x - 8));
-			add(x + 130, y + 92, 50, "Dir.", () -> b.x = Math.min(width - 20, b.x + 8));
-			add(x + 75, y + 114, 50, "Baixo", () -> b.y = Math.min(height - 20, b.y + 8));
-			add(x, y + 140, 200, "Voltar", () -> minecraft.gui.setScreen(parent));
+			add(x + 77, "Fundo: " + (b.background ? "sim" : "não"), () -> b.background = !b.background);
+			add(x + 154, "Restaurar", b::reset);
+			addRenderableWidget(new ForjaTitleScreen.ForjaButton(x + 231, 22, 74, 19, Component.literal("Pronto"),
+					btn -> onClose()));
 		}
 
-		private void add(int x, int y, int w, String text, Runnable action) {
-			addRenderableWidget(new ForjaTitleScreen.ForjaButton(x, y, w, 19, Component.literal(text), btn -> {
+		private void add(int x, String text, Runnable action) {
+			addRenderableWidget(new ForjaTitleScreen.ForjaButton(x, 22, 74, 19, Component.literal(text), btn -> {
 				action.run();
 				ForjaClientClient.save();
-				if (!text.equals("Voltar")) rebuildWidgets();
+				rebuildWidgets();
 			}));
+		}
+
+		private static boolean inside(ForjaClientClient.Block b, double x, double y) {
+			return x >= b.x - 3 && y >= b.y - 3 && x <= b.x + b.w * b.size / 100.0 + 3 && y <= b.y + b.h * b.size / 100.0 + 3;
+		}
+
+		@Override
+		public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+			if (super.mouseClicked(event, doubleClick)) return true;
+			for (var b : ForjaClientClient.BLOCKS) {
+				if (inside(b, event.x(), event.y())) {
+					selected = b;
+					dragging = true;
+					offsetX = event.x() - b.x;
+					offsetY = event.y() - b.y;
+					rebuildWidgets();
+					return true;
+				}
+			}
+			return false;
+		}
+
+		@Override
+		public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+			if (!dragging) return super.mouseDragged(event, dx, dy);
+			selected.x = (int) Math.clamp(event.x() - offsetX, 0, width - 10);
+			selected.y = (int) Math.clamp(event.y() - offsetY, 0, height - 10);
+			return true;
+		}
+
+		@Override
+		public boolean mouseReleased(MouseButtonEvent event) {
+			if (dragging) ForjaClientClient.save();
+			dragging = false;
+			return super.mouseReleased(event);
+		}
+
+		@Override
+		public boolean mouseScrolled(double x, double y, double sideways, double amount) {
+			selected.size = Math.clamp(selected.size + (amount > 0 ? 10 : -10), 50, 200);
+			ForjaClientClient.save();
+			return true;
+		}
+
+		@Override
+		public void onClose() {
+			ForjaClientClient.save();
+			minecraft.gui.setScreen(parent);
+		}
+
+		@Override
+		public void extractBackground(GuiGraphicsExtractor g) {
+			g.fill(0, 0, width, height, 0x60000000);
+			for (var b : ForjaClientClient.BLOCKS) {
+				int color = b == selected ? 0xFFFFAA00 : 0x80FFFFFF;
+				int x1 = b.x - 3;
+				int y1 = b.y - 3;
+				int x2 = b.x + b.w * b.size / 100 + 3;
+				int y2 = b.y + b.h * b.size / 100 + 3;
+				g.fill(x1, y1, x2, y1 + 1, color);
+				g.fill(x1, y2 - 1, x2, y2, color);
+				g.fill(x1, y1, x1 + 1, y2, color);
+				g.fill(x2 - 1, y1, x2, y2, color);
+			}
+			g.centeredText(font, selected.name + " " + selected.size + "%  |  arraste para mover, rodinha para o tamanho",
+					width / 2, 8, 0xFFFFFFFF);
 		}
 	}
 
-	// mapa grande: mostra a área já carregada pelo jogo; a cruz do centro marca onde criar o ponto
+	// mapa grande: arraste para mover, rodinha para zoom, clique cria waypoint, botão direito apaga
 	static final class BigMap extends Screen {
 		private static final int SIZE = 192;
 		private final int[] pixels = new int[SIZE * SIZE];
 		private int centerX, centerZ;
-		private boolean started;
+		private int zoom = 1; // blocos por pixel
+		private double dragX, dragY;
+		private boolean started, moved;
 
 		BigMap() {
 			super(Component.literal("Mapa"));
@@ -84,47 +152,84 @@ public class MenuScreen extends Screen {
 
 		@Override
 		protected void init() {
-			if (!started) {
-				started = true;
-				centerX = minecraft.player.getBlockX();
-				centerZ = minecraft.player.getBlockZ();
-				scan();
-			}
-			int y = height - 22;
-			String[] names = {"Oeste", "Norte", "Sul", "Leste", "Marcar centro", "Fechar"};
-			Runnable[] actions = {() -> move(-32, 0), () -> move(0, -32), () -> move(0, 32), () -> move(32, 0),
-					() -> Waypoints.addAt(centerX, centerZ), this::onClose};
-			int w = Math.min(80, (width - 8) / names.length);
-			for (int i = 0; i < names.length; i++) {
-				Runnable action = actions[i];
-				addRenderableWidget(new ForjaTitleScreen.ForjaButton((width - w * names.length) / 2 + i * w, y, w - 2, 19,
-						Component.literal(names[i]), btn -> action.run()));
-			}
-		}
-
-		private void move(int dx, int dz) {
-			centerX += dx;
-			centerZ += dz;
+			if (started) return;
+			started = true;
+			centerX = minecraft.player.getBlockX();
+			centerZ = minecraft.player.getBlockZ();
 			scan();
 		}
 
 		private void scan() {
-			var pos = new net.minecraft.core.BlockPos.MutableBlockPos();
+			var pos = new BlockPos.MutableBlockPos();
 			for (int dz = 0; dz < SIZE; dz++) {
 				for (int dx = 0; dx < SIZE; dx++) {
 					pixels[dz * SIZE + dx] = ForjaClientClient.colorAt(minecraft, pos,
-							centerX - SIZE / 2 + dx, centerZ - SIZE / 2 + dz);
+							centerX + (dx - SIZE / 2) * zoom, centerZ + (dz - SIZE / 2) * zoom);
 				}
 			}
 		}
 
+		private float scale() {
+			return Math.max(0.5f, (height - 34) / (float) SIZE);
+		}
+
+		private int worldX(double mouseX) {
+			return centerX + (int) Math.floor((mouseX - width / 2.0) / scale() * zoom);
+		}
+
+		private int worldZ(double mouseY) {
+			return centerZ + (int) Math.floor((mouseY - 16 - SIZE * scale() / 2) / scale() * zoom);
+		}
+
 		@Override
-		public void extractBackground(net.minecraft.client.gui.GuiGraphicsExtractor g) {
-			g.fill(0, 0, width, height, 0xE0101010);
-			float scale = Math.max(0.5f, (height - 44) / (float) SIZE);
+		public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+			dragX = 0;
+			dragY = 0;
+			moved = false;
+			return true;
+		}
+
+		@Override
+		public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+			dragX += dx;
+			dragY += dy;
+			if (Math.abs(dragX) + Math.abs(dragY) > 3) moved = true;
+			return true;
+		}
+
+		@Override
+		public boolean mouseReleased(MouseButtonEvent event) {
+			if (moved) {
+				centerX -= (int) (dragX / scale() * zoom);
+				centerZ -= (int) (dragY / scale() * zoom);
+				scan();
+			} else {
+				int x = worldX(event.x());
+				int z = worldZ(event.y());
+				if (event.button() == 1) Waypoints.removeNear(x, z, 5 * zoom);
+				else if (event.button() == 0) Waypoints.addAt(x, z);
+			}
+			dragX = 0;
+			dragY = 0;
+			moved = false;
+			return true;
+		}
+
+		@Override
+		public boolean mouseScrolled(double x, double y, double sideways, double amount) {
+			zoom = amount > 0 ? Math.max(1, zoom / 2) : Math.min(4, zoom * 2);
+			scan();
+			return true;
+		}
+
+		@Override
+		public void extractBackground(GuiGraphicsExtractor g) {
+			g.fill(0, 0, width, height, 0xF0101010);
+			float scale = scale();
 			g.pose().pushMatrix();
-			g.pose().translate((width - SIZE * scale) / 2f, 16f);
+			g.pose().translate((width - SIZE * scale) / 2f + (float) dragX, 16f + (float) dragY);
 			g.pose().scale(scale);
+			g.fill(-2, -2, SIZE + 2, SIZE + 2, 0xFFFFAA00);
 			for (int row = 0; row < SIZE; row++) {
 				int start = 0;
 				for (int col = 1; col <= SIZE; col++) {
@@ -138,15 +243,17 @@ public class MenuScreen extends Screen {
 				marker(g, p[0], p[1], p[2] == 1 ? 0xFFFF3030 : 0xFF30E0FF);
 			}
 			marker(g, minecraft.player.getBlockX(), minecraft.player.getBlockZ(), 0xFFFFFFFF);
-			g.fill(SIZE / 2 - 5, SIZE / 2, SIZE / 2 + 6, SIZE / 2 + 1, 0xFFFFAA00);
-			g.fill(SIZE / 2, SIZE / 2 - 5, SIZE / 2 + 1, SIZE / 2 + 6, 0xFFFFAA00);
 			g.pose().popMatrix();
-			g.centeredText(font, "X: " + centerX + "  Z: " + centerZ, width / 2, 4, 0xFFFFFFFF);
+			g.fill(0, 0, width, 14, 0xF0101010);
+			g.fill(0, height - 14, width, height, 0xF0101010);
+			g.centeredText(font, "X: " + centerX + "  Z: " + centerZ + "  |  zoom 1:" + zoom, width / 2, 3, 0xFFFFFFFF);
+			g.centeredText(font, "Arraste: mover  |  Rodinha: zoom  |  Clique: marcar  |  Direito: apagar  |  Esc: sair",
+					width / 2, height - 11, 0xFFAAAAAA);
 		}
 
-		private void marker(net.minecraft.client.gui.GuiGraphicsExtractor g, int worldX, int worldZ, int color) {
-			int x = worldX - centerX + SIZE / 2;
-			int z = worldZ - centerZ + SIZE / 2;
+		private void marker(GuiGraphicsExtractor g, int worldX, int worldZ, int color) {
+			int x = Math.floorDiv(worldX - centerX, zoom) + SIZE / 2;
+			int z = Math.floorDiv(worldZ - centerZ, zoom) + SIZE / 2;
 			if (x < 2 || z < 2 || x > SIZE - 3 || z > SIZE - 3) return;
 			g.fill(x - 3, z - 3, x + 4, z + 4, 0xFF000000);
 			g.fill(x - 2, z - 2, x + 3, z + 3, color);

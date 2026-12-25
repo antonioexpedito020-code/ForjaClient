@@ -44,6 +44,7 @@ public class ForjaClientClient implements ClientModInitializer {
 		final String name;
 		final int startX, startY;
 		int x, y, color, size = 100;
+		int w = 60, h = 20; // área ocupada, usada para arrastar
 		boolean background;
 
 		Block(String name, int x, int y) {
@@ -63,19 +64,19 @@ public class ForjaClientClient implements ClientModInitializer {
 
 	static final Block INFO = new Block("Informações", 4, 4);
 	static final Block KEYS = new Block("Teclas", 4, 72);
-	static final Block ARMOR = new Block("Armadura", 4, 165);
+	static final Block ARMOR = new Block("Armadura e itens", -1, -1);
 	static final Block POINTS = new Block("Waypoints", 180, 4);
 	static final Block MAP = new Block("Minimapa", 320, 4);
 	static final Block[] BLOCKS = {INFO, KEYS, ARMOR, POINTS, MAP};
 
-	private static final int MAP_SIZE = 64;
+	private static final int MAP_SIZE = 80;
 	private static final int[] PIXELS = new int[MAP_SIZE * MAP_SIZE];
 	private static long mapTime;
 	private static int mapX, mapZ;
 
 	@Override
 	public void onInitializeClient() {
-		for (String name : new String[] {"FPS", "Coordenadas", "Direção", "Ping", "Teclas", "Armadura", "Sprint automático", "Waypoints", "Minimapa", "Menu Forja"}) OPTIONS.put(name, true);
+		for (String name : new String[] {"FPS", "Coordenadas", "Direção", "Ping", "Teclas", "Armadura", "Sprint automático", "Waypoints", "Minimapa", "Bioma", "Memória", "Efeitos", "Menu Forja"}) OPTIONS.put(name, true);
 		load();
 
 		KeyMapping.Category category = KeyMapping.Category.register(ForjaClient.id("main"));
@@ -181,19 +182,24 @@ public class ForjaClientClient implements ClientModInitializer {
 			var player = mc.getConnection().getPlayerInfo(mc.player.getUUID());
 			if (player != null) info.add("Ping: " + player.getLatency() + " ms");
 		}
+		if (OPTIONS.get("Bioma")) {
+			info.add("Bioma: " + mc.level.getBiome(mc.player.blockPosition()).unwrapKey()
+					.map(k -> k.identifier().getPath().replace('_', ' ')).orElse("-"));
+		}
+		if (OPTIONS.get("Memória")) {
+			Runtime run = Runtime.getRuntime();
+			info.add("Memória: " + (run.totalMemory() - run.freeMemory()) / 1048576 + " / " + run.maxMemory() / 1048576 + " MB");
+		}
+		if (OPTIONS.get("Efeitos")) {
+			for (var effect : mc.player.getActiveEffects()) {
+				String time = effect.isInfiniteDuration() ? "∞"
+						: String.format("%d:%02d", effect.getDuration() / 1200, effect.getDuration() / 20 % 60);
+				info.add(effect.getEffect().value().getDisplayName().getString() + " " + (effect.getAmplifier() + 1) + " - " + time);
+			}
+		}
 		text(g, INFO, info);
 
-		if (OPTIONS.get("Armadura")) {
-			List<String> armor = new ArrayList<>();
-			for (EquipmentSlot slot : new EquipmentSlot[] {EquipmentSlot.HEAD, EquipmentSlot.CHEST,
-					EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.MAINHAND}) {
-				ItemStack item = mc.player.getItemBySlot(slot);
-				if (item.isEmpty() || !item.isDamageableItem()) continue;
-				int left = item.getMaxDamage() - item.getDamageValue();
-				armor.add(item.getHoverName().getString() + ": " + left + "/" + item.getMaxDamage());
-			}
-			text(g, ARMOR, armor);
-		}
+		if (OPTIONS.get("Armadura")) armor(g);
 		if (OPTIONS.get("Waypoints")) text(g, POINTS, Waypoints.lines());
 
 		if (OPTIONS.get("Minimapa")) minimap(g);
@@ -209,6 +215,8 @@ public class ForjaClientClient implements ClientModInitializer {
 		while (!RIGHT.isEmpty() && now - RIGHT.peek() > 1000) RIGHT.poll();
 
 		if (OPTIONS.get("Teclas")) {
+			KEYS.w = 64;
+			KEYS.h = 86;
 			begin(g, KEYS);
 			key(g, "W", 22, 0, 20, mc.options.keyUp.isDown());
 			key(g, "A", 0, 22, 20, mc.options.keyLeft.isDown());
@@ -237,6 +245,38 @@ public class ForjaClientClient implements ClientModInitializer {
 		}
 	}
 
+	// ícone de cada peça com o que resta de durabilidade ao lado (verde, amarelo ou vermelho)
+	private static void armor(GuiGraphicsExtractor g) {
+		Minecraft mc = Minecraft.getInstance();
+		if (ARMOR.x < 0) {
+			ARMOR.x = g.guiWidth() / 2 + 96;
+			ARMOR.y = g.guiHeight() - 72;
+		}
+		ARMOR.w = 66;
+		ARMOR.h = 68;
+		begin(g, ARMOR);
+		int y = 0;
+		for (EquipmentSlot slot : new EquipmentSlot[] {EquipmentSlot.HEAD, EquipmentSlot.CHEST,
+				EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.MAINHAND}) {
+			ItemStack item = mc.player.getItemBySlot(slot);
+			if (item.isEmpty()) continue;
+			if (ARMOR.background) g.fill(-2, y - 1, 66, y + 17, 0x90000000);
+			g.item(item, 0, y);
+			if (item.isDamageableItem()) {
+				int max = item.getMaxDamage();
+				int left = max - item.getDamageValue();
+				int color = left * 2 > max ? 0xFF55FF55 : left * 5 > max ? 0xFFFFFF55 : 0xFFFF5555;
+				g.text(mc.font, left + "/" + max, 20, y, color);
+				g.fill(20, y + 11, 60, y + 13, 0xFF333333);
+				g.fill(20, y + 11, 20 + 40 * left / max, y + 13, color);
+			} else {
+				g.text(mc.font, "x" + item.getCount(), 20, y + 4, COLORS[ARMOR.color]);
+			}
+			y += 17;
+		}
+		g.pose().popMatrix();
+	}
+
 	static int colorAt(Minecraft mc, BlockPos.MutableBlockPos pos, int x, int z) {
 		boolean ceiling = mc.level.dimensionType().hasCeiling();
 		int y = ceiling ? mc.player.getBlockY() + 1 : mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 1;
@@ -244,19 +284,35 @@ public class ForjaClientClient implements ClientModInitializer {
 		int bottom = y - 24;
 		while (y > bottom && mc.level.getBlockState(pos).isAir()) pos.setY(--y);
 		int color = mc.level.getBlockState(pos).getMapColor(mc.level, pos).col;
-		return color == 0 ? 0xFF101010 : 0xFF000000 | color;
+		if (color == 0) return 0xFF101010;
+		// relevo: mais claro onde sobe, mais escuro onde desce
+		int shade = 220;
+		if (!ceiling) {
+			int diff = mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z)
+					- mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z - 1);
+			shade = diff > 0 ? 255 : diff < 0 ? 180 : 220;
+		}
+		int red = (color >> 16 & 255) * shade / 255;
+		int green = (color >> 8 & 255) * shade / 255;
+		int blue = (color & 255) * shade / 255;
+		return 0xFF000000 | red << 16 | green << 8 | blue;
 	}
 
 	private static void minimap(GuiGraphicsExtractor g) {
 		Minecraft mc = Minecraft.getInstance();
 		if (System.currentTimeMillis() - mapTime > 500) scan(mc);
+		MAP.w = MAP_SIZE;
+		MAP.h = MAP_SIZE;
 		begin(g, MAP);
-		g.fill(-2, -2, MAP_SIZE + 2, MAP_SIZE + 2, COLORS[MAP.color]);
+		int r = MAP_SIZE / 2;
+		disc(g, r, r + 3, 0xFF000000);
+		disc(g, r, r + 2, COLORS[MAP.color]);
 		for (int row = 0; row < MAP_SIZE; row++) {
-			int start = 0;
-			for (int col = 1; col <= MAP_SIZE; col++) {
+			int half = (int) Math.sqrt(r * r - (row + 0.5 - r) * (row + 0.5 - r));
+			int start = r - half;
+			for (int col = start + 1; col <= r + half; col++) {
 				// junta pixels iguais para desenhar menos
-				if (col == MAP_SIZE || PIXELS[row * MAP_SIZE + col] != PIXELS[row * MAP_SIZE + start]) {
+				if (col == r + half || PIXELS[row * MAP_SIZE + col] != PIXELS[row * MAP_SIZE + start]) {
 					g.fill(start, row, col, row + 1, PIXELS[row * MAP_SIZE + start]);
 					start = col;
 				}
@@ -265,8 +321,11 @@ public class ForjaClientClient implements ClientModInitializer {
 		if (OPTIONS.get("Waypoints")) {
 			for (int[] p : Waypoints.points()) {
 				// os que estão longe ficam na borda
-				int x = Math.clamp(p[0] - mapX + MAP_SIZE / 2, 2, MAP_SIZE - 3);
-				int z = Math.clamp(p[1] - mapZ + MAP_SIZE / 2, 2, MAP_SIZE - 3);
+				double dx = p[0] - mapX;
+				double dz = p[1] - mapZ;
+				double far = Math.max(1, Math.hypot(dx, dz) / (r - 3));
+				int x = r + (int) (dx / far);
+				int z = r + (int) (dz / far);
 				g.fill(x - 2, z - 2, x + 3, z + 3, 0xFF000000);
 				g.fill(x - 1, z - 1, x + 2, z + 2, p[2] == 1 ? 0xFFFF3030 : 0xFF30E0FF);
 			}
@@ -284,6 +343,13 @@ public class ForjaClientClient implements ClientModInitializer {
 		g.pose().popMatrix();
 	}
 
+	private static void disc(GuiGraphicsExtractor g, int center, int radius, int color) {
+		for (int dy = -radius; dy < radius; dy++) {
+			int half = (int) Math.sqrt(radius * radius - (dy + 0.5) * (dy + 0.5));
+			g.fill(center - half, center + dy, center + half, center + dy + 1, color);
+		}
+	}
+
 	private static void begin(GuiGraphicsExtractor g, Block b) {
 		g.pose().pushMatrix();
 		g.pose().translate((float) b.x, (float) b.y);
@@ -294,9 +360,11 @@ public class ForjaClientClient implements ClientModInitializer {
 		if (lines.isEmpty()) return;
 		var font = Minecraft.getInstance().font;
 		begin(g, b);
+		int width = 0;
+		for (String line : lines) width = Math.max(width, font.width(line));
+		b.w = width;
+		b.h = lines.size() * 11;
 		if (b.background) {
-			int width = 0;
-			for (String line : lines) width = Math.max(width, font.width(line));
 			g.fill(-2, -2, width + 2, lines.size() * 11, 0x90000000);
 		}
 		int y = 0;
