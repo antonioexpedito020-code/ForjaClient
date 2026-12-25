@@ -7,7 +7,6 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
-import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -35,7 +34,7 @@ public class ForjaClientClient implements ClientModInitializer {
 
 	@Override
 	public void onInitializeClient() {
-		for (String name : new String[] {"FPS", "Coordenadas", "Direção", "Ping", "Teclas", "Armadura", "Sprint automático"}) OPTIONS.put(name, true);
+		for (String name : new String[] {"FPS", "Coordenadas", "Direção", "Ping", "Teclas", "Armadura", "Sprint automático", "Waypoints", "Menu Forja"}) OPTIONS.put(name, true);
 		load();
 
 		KeyMapping.Category category = KeyMapping.Category.register(ForjaClient.id("main"));
@@ -45,13 +44,17 @@ public class ForjaClientClient implements ClientModInitializer {
 		KeyMapping zoom = KeyMappingHelper.registerKeyMapping(
 				new KeyMapping("Zoom", InputConstants.KEY_C, category));
 
-		ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
-			if (screen instanceof TitleScreen) {
-				ScreenEvents.afterExtract(screen).register((s, g) -> g.text(client.font, "ForjaClient " + FabricLoader.getInstance().getModContainer(ForjaClient.MOD_ID).orElseThrow().getMetadata().getVersion().getFriendlyString(), 4, 4, 0xFFFFAA00));
-			}
-		});
+		KeyMapping waypoint = KeyMappingHelper.registerKeyMapping(
+				new KeyMapping("Marcar waypoint", InputConstants.KEY_B, category));
 
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
+			if (OPTIONS.get("Menu Forja") && client.gui.screen() instanceof TitleScreen) {
+				client.gui.setScreen(new ForjaTitleScreen());
+			}
+			while (waypoint.consumeClick()) {
+				if (client.player != null) Waypoints.add();
+			}
+			Waypoints.tick();
 			if (zoom.isDown() && normalFov == null) {
 				normalFov = client.options.fov().get();
 				client.options.fov().set(30);
@@ -123,6 +126,10 @@ public class ForjaClientClient implements ClientModInitializer {
 				int left = item.getMaxDamage() - item.getDamageValue();
 				y = line(g, item.getHoverName().getString() + ": " + left + "/" + item.getMaxDamage(), y);
 			}
+		}
+
+		if (OPTIONS.get("Waypoints")) {
+			for (String text : Waypoints.lines()) y = line(g, text, y);
 		}
 
 		long now = System.currentTimeMillis();
