@@ -10,6 +10,7 @@ jobs:
           java-version: '25'
           distribution: 'microsoft'
       - run: chmod +x ./gradlew
+      - run: cp ForjaClientClient.java MenuScreen.java Waypoints.java ForjaTitleScreen.java src/client/java/com/example/client/
       - run: ./gradlew build
       - uses: actions/upload-artifact@v7
         with:
