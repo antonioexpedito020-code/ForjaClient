@@ -20,7 +20,7 @@ public class ForjaTitleScreen extends Screen {
 		int y = height / 2 - 30;
 		button("Um jogador", y, () -> minecraft.gui.setScreen(new SelectWorldScreen(this)));
 		button("Multijogador", y + 24, () -> minecraft.gui.setScreen(new JoinMultiplayerScreen(this)));
-		button("Opções", y + 48, () -> minecraft.gui.setScreen(new OptionsScreen(this, minecraft.options		button("Opções", y + 48, () -> minecraft.gui.setScreen(new OptionsScreen(this, minecraft.options)));
+				button("Opções", y + 48, () -> minecraft.gui.setScreen(new OptionsScreen(this, minecraft.options)));
 		button("Sair", y + 72, () -> minecraft.stop());
 	}
 
