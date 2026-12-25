@@ -12,8 +12,6 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.TitleScreen;
-import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 
@@ -69,14 +67,12 @@ public class ForjaClientClient implements ClientModInitializer {
 	static final Block MAP = new Block("Minimapa", 320, 4);
 	static final Block[] BLOCKS = {INFO, KEYS, ARMOR, POINTS, MAP};
 
-	private static final int MAP_SIZE = 80;
-	private static final int[] PIXELS = new int[MAP_SIZE * MAP_SIZE];
-	private static long mapTime;
-	private static int mapX, mapZ;
+	private static final int MAP_SIZE = 90;
+	private static final MapView MINIMAP = new MapView("minimap", true);
 
 	@Override
 	public void onInitializeClient() {
-		for (String name : new String[] {"FPS", "Coordenadas", "Direção", "Ping", "Teclas", "Armadura", "Sprint automático", "Waypoints", "Minimapa", "Bioma", "Memória", "Efeitos", "Menu Forja"}) OPTIONS.put(name, true);
+		for (String name : new String[] {"FPS", "Coordenadas", "Direção", "Ping", "Teclas", "Armadura", "Sprint automático", "Waypoints", "Minimapa", "Efeitos", "Menu Forja"}) OPTIONS.put(name, true);
 		load();
 
 		KeyMapping.Category category = KeyMapping.Category.register(ForjaClient.id("main"));
@@ -102,7 +98,8 @@ public class ForjaClientClient implements ClientModInitializer {
 			while (waypoint.consumeClick()) {
 				if (client.player != null) Waypoints.add();
 			}
-			Waypoints.tick();
+			if (client.level != null) Waypoints.tick();
+			MapData.tick(client);
 			if (zoom.isDown() && normalFov == null) {
 				normalFov = client.options.fov().get();
 				client.options.fov().set(30);
@@ -162,6 +159,7 @@ public class ForjaClientClient implements ClientModInitializer {
 	private static void draw(GuiGraphicsExtractor g) {
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.player == null) return;
+		if (OPTIONS.get("Waypoints")) Waypoints.drawInWorld(g);
 
 		List<String> info = new ArrayList<>();
 		if (OPTIONS.get("FPS")) info.add("FPS: " + mc.getFps());
@@ -178,18 +176,7 @@ public class ForjaClientClient implements ClientModInitializer {
 			};
 			info.add("Direção: " + dir);
 		}
-		if (OPTIONS.get("Ping") && mc.getConnection() != null) {
-			var player = mc.getConnection().getPlayerInfo(mc.player.getUUID());
-			if (player != null) info.add("Ping: " + player.getLatency() + " ms");
-		}
-		if (OPTIONS.get("Bioma")) {
-			info.add("Bioma: " + mc.level.getBiome(mc.player.blockPosition()).unwrapKey()
-					.map(k -> k.identifier().getPath().replace('_', ' ')).orElse("-"));
-		}
-		if (OPTIONS.get("Memória")) {
-			Runtime run = Runtime.getRuntime();
-			info.add("Memória: " + (run.totalMemory() - run.freeMemory()) / 1048576 + " / " + run.maxMemory() / 1048576 + " MB");
-		}
+		if (OPTIONS.get("Ping")) info.add(Ping.text());
 		if (OPTIONS.get("Efeitos")) {
 			for (var effect : mc.player.getActiveEffects()) {
 				String time = effect.isInfiniteDuration() ? "∞"
@@ -229,22 +216,6 @@ public class ForjaClientClient implements ClientModInitializer {
 		}
 	}
 
-	// lê o terreno em volta duas vezes por segundo (um pixel por bloco, norte em cima)
-	private static void scan(Minecraft mc) {
-		mapTime = System.currentTimeMillis();
-		mapX = mc.player.getBlockX();
-		mapZ = mc.player.getBlockZ();
-		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-		for (int dz = 0; dz < MAP_SIZE; dz++) {
-			for (int dx = 0; dx < MAP_SIZE; dx++) {
-				int x = mapX - MAP_SIZE / 2 + dx;
-				int z = mapZ - MAP_SIZE / 2 + dz;
-				// em dimensões com teto (Nether), olha na altura do jogador
-				PIXELS[dz * MAP_SIZE + dx] = colorAt(mc, pos, x, z);
-			}
-		}
-	}
-
 	// ícone de cada peça com o que resta de durabilidade ao lado (verde, amarelo ou vermelho)
 	private static void armor(GuiGraphicsExtractor g) {
 		Minecraft mc = Minecraft.getInstance();
@@ -277,69 +248,38 @@ public class ForjaClientClient implements ClientModInitializer {
 		g.pose().popMatrix();
 	}
 
-	static int colorAt(Minecraft mc, BlockPos.MutableBlockPos pos, int x, int z) {
-		boolean ceiling = mc.level.dimensionType().hasCeiling();
-		int y = ceiling ? mc.player.getBlockY() + 1 : mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 1;
-		pos.set(x, y, z);
-		int bottom = y - 24;
-		while (y > bottom && mc.level.getBlockState(pos).isAir()) pos.setY(--y);
-		int color = mc.level.getBlockState(pos).getMapColor(mc.level, pos).col;
-		if (color == 0) return 0xFF101010;
-		// relevo: mais claro onde sobe, mais escuro onde desce
-		int shade = 220;
-		if (!ceiling) {
-			int diff = mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z)
-					- mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z - 1);
-			shade = diff > 0 ? 255 : diff < 0 ? 180 : 220;
-		}
-		int red = (color >> 16 & 255) * shade / 255;
-		int green = (color >> 8 & 255) * shade / 255;
-		int blue = (color & 255) * shade / 255;
-		return 0xFF000000 | red << 16 | green << 8 | blue;
-	}
-
 	private static void minimap(GuiGraphicsExtractor g) {
 		Minecraft mc = Minecraft.getInstance();
-		if (System.currentTimeMillis() - mapTime > 500) scan(mc);
 		MAP.w = MAP_SIZE;
 		MAP.h = MAP_SIZE;
 		begin(g, MAP);
 		int r = MAP_SIZE / 2;
-		disc(g, r, r + 3, 0xFF000000);
+		disc(g, r, r + 4, 0xB0000000);
 		disc(g, r, r + 2, COLORS[MAP.color]);
-		for (int row = 0; row < MAP_SIZE; row++) {
-			int half = (int) Math.sqrt(r * r - (row + 0.5 - r) * (row + 0.5 - r));
-			int start = r - half;
-			for (int col = start + 1; col <= r + half; col++) {
-				// junta pixels iguais para desenhar menos
-				if (col == r + half || PIXELS[row * MAP_SIZE + col] != PIXELS[row * MAP_SIZE + start]) {
-					g.fill(start, row, col, row + 1, PIXELS[row * MAP_SIZE + start]);
-					start = col;
-				}
-			}
-		}
+		disc(g, r, r, 0xFF101014);
+		double px = mc.player.getX();
+		double pz = mc.player.getZ();
+		MINIMAP.draw(g, 0, 0, MAP_SIZE, MAP_SIZE, px, pz, 1);
 		if (OPTIONS.get("Waypoints")) {
-			for (int[] p : Waypoints.points()) {
-				// os que estão longe ficam na borda
-				double dx = p[0] - mapX;
-				double dz = p[1] - mapZ;
-				double far = Math.max(1, Math.hypot(dx, dz) / (r - 3));
-				int x = r + (int) (dx / far);
-				int z = r + (int) (dz / far);
-				g.fill(x - 2, z - 2, x + 3, z + 3, 0xFF000000);
-				g.fill(x - 1, z - 1, x + 2, z + 2, p[2] == 1 ? 0xFFFF3030 : 0xFF30E0FF);
+			for (var p : Waypoints.points()) {
+				double dx = p.x() - px;
+				double dz = p.z() - pz;
+				double far = Math.max(1, Math.hypot(dx, dz) / (r - 4));
+				Waypoints.diamond(g, r + (int) (dx / far), r + (int) (dz / far), 3, p.color());
 			}
 		}
-		int c = MAP_SIZE / 2;
 		var look = mc.player.getLookAngle();
 		double len = Math.max(0.01, Math.hypot(look.x, look.z));
-		for (int i = 2; i <= 6; i++) {
-			int x = c + (int) Math.round(look.x / len * i);
-			int z = c + (int) Math.round(look.z / len * i);
+		for (int i = 3; i <= 8; i++) {
+			int x = r + (int) Math.round(look.x / len * i);
+			int z = r + (int) Math.round(look.z / len * i);
 			g.fill(x, z, x + 1, z + 1, 0xFFFFFFFF);
 		}
-		g.fill(c - 1, c - 1, c + 2, c + 2, 0xFFFFFFFF);
-		g.centeredText(mc.font, "N", c, 2, 0xFFFFFFFF);
+		Waypoints.diamond(g, r, r, 2, 0xFFFFFFFF);
+		g.centeredText(mc.font, "N", r, -3, 0xFFFF5555);
+		g.centeredText(mc.font, "S", r, MAP_SIZE - 5, 0xFFFFFFFF);
+		g.centeredText(mc.font, "O", 0, r - 4, 0xFFFFFFFF);
+		g.centeredText(mc.font, "L", MAP_SIZE, r - 4, 0xFFFFFFFF);
 		g.pose().popMatrix();
 	}
 

@@ -1,19 +1,41 @@
 package com.example.client;
 
 import com.example.ForjaClient;
+import com.mojang.blaze3d.platform.NativeImage;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
+import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.levelgen.Heightmap;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 
 final class Waypoints {
+	record Point(String key, String name, int x, int y, int z, boolean death) {
+		int color() {
+			return death ? 0xFFFF4040 : 0xFF30E0FF;
+		}
+	}
+
 	private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("forjaclient-waypoints.properties");
 	private static final Properties DATA = new Properties();
+	private static List<Point> cache = List.of();
+	private static String cacheKey;
 	private static boolean wasDead;
 
 	static {
@@ -27,50 +49,58 @@ final class Waypoints {
 	}
 
 	// cada mundo ou servidor tem a sua lista
-	private static String world() {
+	static String world() {
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.getSingleplayerServer() != null) return "mundo:" + mc.getSingleplayerServer().getWorldData().getLevelName();
 		return mc.getCurrentServer() != null ? "servidor:" + mc.getCurrentServer().ip : "outro";
 	}
 
-	private static String dimension() {
+	static String dimension() {
 		return Minecraft.getInstance().level.dimension().identifier().toString();
 	}
 
-	private static String here() {
-		var p = Minecraft.getInstance().player;
-		return dimension() + ";" + p.getBlockX() + ";" + p.getBlockY() + ";" + p.getBlockZ();
+	static List<Point> points() {
+		String now = world() + "|" + dimension();
+		if (!now.equals(cacheKey)) {
+			cacheKey = now;
+			List<Point> list = new ArrayList<>();
+			String prefix = world() + "|";
+			for (String k : DATA.stringPropertyNames().stream().filter(k -> k.startsWith(prefix)).sorted().toList()) {
+				String[] v = DATA.getProperty(k).split(";");
+				if (!v[0].equals(dimension())) continue;
+				String name = k.substring(prefix.length());
+				boolean death = name.equals("morte");
+				list.add(new Point(k, death ? "Morte" : "Ponto " + name,
+						Integer.parseInt(v[1]), Integer.parseInt(v[2]), Integer.parseInt(v[3]), death));
+			}
+			cache = list;
+		}
+		return cache;
 	}
 
 	static void add() {
-		int n = 1;
-		while (DATA.containsKey(world() + "|" + n)) n++;
-		DATA.setProperty(world() + "|" + n, here());
-		save();
+		var p = Minecraft.getInstance().player;
+		put(nextKey(), p.getBlockX(), p.getBlockY(), p.getBlockZ());
 	}
 
 	static void addAt(int x, int z) {
+		put(nextKey(), x, Minecraft.getInstance().player.getBlockY(), z);
+	}
+
+	private static String nextKey() {
 		int n = 1;
 		while (DATA.containsKey(world() + "|" + n)) n++;
-		int y = Minecraft.getInstance().player.getBlockY();
-		DATA.setProperty(world() + "|" + n, dimension() + ";" + x + ";" + y + ";" + z);
+		return world() + "|" + n;
+	}
+
+	private static void put(String key, int x, int y, int z) {
+		DATA.setProperty(key, dimension() + ";" + x + ";" + y + ";" + z);
 		save();
 	}
 
-	// apaga o ponto desta dimensão que estiver a até "range" blocos do clique
-	static boolean removeNear(int x, int z, int range) {
-		String prefix = world() + "|";
-		for (String k : DATA.stringPropertyNames()) {
-			if (!k.startsWith(prefix)) continue;
-			String[] v = DATA.getProperty(k).split(";");
-			if (v[0].equals(dimension()) && Math.abs(Integer.parseInt(v[1]) - x) <= range
-					&& Math.abs(Integer.parseInt(v[3]) - z) <= range) {
-				DATA.remove(k);
-				save();
-				return true;
-			}
-		}
-		return false;
+	static void remove(Point point) {
+		DATA.remove(point.key());
+		save();
 	}
 
 	static void clear() {
@@ -82,49 +112,261 @@ final class Waypoints {
 		var p = Minecraft.getInstance().player;
 		if (p == null) return;
 		boolean dead = p.isDeadOrDying();
-		if (dead && !wasDead) {
-			DATA.setProperty(world() + "|morte", here());
-			save();
-		}
+		if (dead && !wasDead) put(world() + "|morte", p.getBlockX(), p.getBlockY(), p.getBlockZ());
 		wasDead = dead;
 	}
 
 	static List<String> lines() {
 		var p = Minecraft.getInstance().player;
 		List<String> lines = new ArrayList<>();
-		String prefix = world() + "|";
-		for (String k : DATA.stringPropertyNames().stream().filter(k -> k.startsWith(prefix)).sorted().toList()) {
-			String[] v = DATA.getProperty(k).split(";");
-			if (!v[0].equals(dimension())) continue;
-			int x = Integer.parseInt(v[1]);
-			int y = Integer.parseInt(v[2]);
-			int z = Integer.parseInt(v[3]);
-			long dist = Math.round(Math.hypot(x - p.getX(), z - p.getZ()));
-			String name = k.substring(prefix.length());
-			name = name.equals("morte") ? "Morte" : "Ponto " + name;
-			lines.add(name + ": " + x + " " + y + " " + z + " (" + dist + "m)");
+		for (Point w : points()) {
+			long dist = Math.round(Math.hypot(w.x() - p.getX(), w.z() - p.getZ()));
+			lines.add(w.name() + ": " + w.x() + " " + w.y() + " " + w.z() + " (" + dist + "m)");
 		}
 		return lines;
 	}
 
-	// {x, z, é a morte} dos pontos desta dimensão, para o minimapa
-	static List<int[]> points() {
-		List<int[]> points = new ArrayList<>();
-		String prefix = world() + "|";
-		for (String k : DATA.stringPropertyNames()) {
-			if (!k.startsWith(prefix)) continue;
-			String[] v = DATA.getProperty(k).split(";");
-			if (!v[0].equals(dimension())) continue;
-			points.add(new int[] {Integer.parseInt(v[1]), Integer.parseInt(v[3]), k.endsWith("|morte") ? 1 : 0});
+	// marcador no próprio mundo, na posição do waypoint (só em primeira pessoa)
+	static void drawInWorld(GuiGraphicsExtractor g) {
+		Minecraft mc = Minecraft.getInstance();
+		if (mc.player == null || !mc.options.getCameraType().isFirstPerson()) return;
+		var eye = mc.player.getEyePosition();
+		var f = mc.player.getLookAngle();
+		double yaw = Math.toRadians(mc.player.getYRot());
+		double rx = -Math.cos(yaw), rz = -Math.sin(yaw);
+		double ux = -rz * f.y, uy = rz * f.x - rx * f.z, uz = rx * f.y;
+		double half = Math.tan(Math.toRadians(mc.options.fov().get()) / 2);
+		for (Point w : points()) {
+			double dx = w.x() + 0.5 - eye.x, dy = w.y() + 1 - eye.y, dz = w.z() + 0.5 - eye.z;
+			double depth = dx * f.x + dy * f.y + dz * f.z;
+			if (depth < 0.5) continue;
+			int sx = g.guiWidth() / 2 + (int) ((dx * rx + dz * rz) / depth / half * g.guiHeight() / 2);
+			int sy = g.guiHeight() / 2 - (int) ((dx * ux + dy * uy + dz * uz) / depth / half * g.guiHeight() / 2);
+			if (sx < 0 || sx > g.guiWidth() || sy < 0 || sy > g.guiHeight()) continue;
+			g.fill(sx, sy - 40, sx + 1, sy - 4, w.color() & 0x90FFFFFF);
+			diamond(g, sx, sy, 4, w.color());
+			g.centeredText(mc.font, w.name() + " " + Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz)) + "m",
+					sx, sy + 7, 0xFFFFFFFF);
 		}
-		return points;
+	}
+
+	static void diamond(GuiGraphicsExtractor g, int x, int y, int r, int color) {
+		for (int i = -r - 1; i <= r + 1; i++) {
+			int w = r + 1 - Math.abs(i);
+			g.fill(x - w, y + i, x + w + 1, y + i + 1, 0xFF000000);
+		}
+		for (int i = -r; i <= r; i++) {
+			int w = r - Math.abs(i);
+			g.fill(x - w, y + i, x + w + 1, y + i + 1, color);
+		}
 	}
 
 	private static void save() {
+		cacheKey = null;
 		try (var out = Files.newOutputStream(FILE)) {
 			DATA.store(out, "ForjaClient");
 		} catch (IOException e) {
 			ForjaClient.LOGGER.warn("Não consegui salvar os waypoints", e);
+		}
+	}
+}
+
+// terreno explorado, guardado por chunk e salvo em disco (como um mapa do mundo)
+final class MapData {
+	private static final Map<Long, int[]> CHUNKS = new HashMap<>();
+	private static String current;
+	private static int step, ticks;
+	private static boolean changed;
+
+	private static long key(int cx, int cz) {
+		return (long) cx << 32 | (cz & 0xFFFFFFFFL);
+	}
+
+	static int[] chunk(int cx, int cz) {
+		return CHUNKS.get(key(cx, cz));
+	}
+
+	private static Path file(String id) {
+		return FabricLoader.getInstance().getConfigDir().resolve("forjaclient-maps").resolve(Integer.toHexString(id.hashCode()) + ".bin");
+	}
+
+	static void tick(Minecraft mc) {
+		if (mc.level == null || mc.player == null) {
+			save();
+			current = null;
+			CHUNKS.clear();
+			return;
+		}
+		String id = Waypoints.world() + "|" + Waypoints.dimension();
+		if (!id.equals(current)) {
+			save();
+			CHUNKS.clear();
+			current = id;
+			load();
+		}
+		// poucos chunks por tick para não travar
+		var pos = new BlockPos.MutableBlockPos();
+		int px = mc.player.getBlockX() >> 4, pz = mc.player.getBlockZ() >> 4;
+		for (int n = 0; n < 3; n++) {
+			step = (step + 1) % 289;
+			int cx = px + step % 17 - 8, cz = pz + step / 17 - 8;
+			if (n == 0 && step % 4 == 0) {
+				cx = px;
+				cz = pz;
+			}
+			if (!mc.level.hasChunk(cx, cz)) continue;
+			int[] colors = new int[256];
+			for (int z = 0; z < 16; z++) {
+				for (int x = 0; x < 16; x++) colors[z * 16 + x] = color(mc, pos, cx * 16 + x, cz * 16 + z);
+			}
+			CHUNKS.put(key(cx, cz), colors);
+			changed = true;
+		}
+		if (++ticks % 2400 == 0) save();
+	}
+
+	private static int color(Minecraft mc, BlockPos.MutableBlockPos pos, int x, int z) {
+		boolean ceiling = mc.level.dimensionType().hasCeiling();
+		int y = ceiling ? mc.player.getBlockY() + 1 : mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 1;
+		pos.set(x, y, z);
+		int bottom = y - 24;
+		while (y > bottom && mc.level.getBlockState(pos).isAir()) pos.setY(--y);
+		int color = mc.level.getBlockState(pos).getMapColor(mc.level, pos).col;
+		if (color == 0) return 0xFF101010;
+		int shade = 220;
+		if (!ceiling && (z & 15) != 0) {
+			int diff = mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z)
+					- mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z - 1);
+			shade = diff > 0 ? 255 : diff < 0 ? 175 : 220;
+		}
+		return 0xFF000000 | ((color >> 16 & 255) * shade / 255) << 16
+				| ((color >> 8 & 255) * shade / 255) << 8 | (color & 255) * shade / 255;
+	}
+
+	private static void load() {
+		Path path = file(current);
+		if (!Files.exists(path)) return;
+		try (var in = new DataInputStream(new GZIPInputStream(Files.newInputStream(path)))) {
+			for (int count = in.readInt(); count > 0; count--) {
+				long key = in.readLong();
+				int[] colors = new int[256];
+				for (int i = 0; i < 256; i++) colors[i] = in.readInt();
+				CHUNKS.put(key, colors);
+			}
+		} catch (IOException e) {
+			ForjaClient.LOGGER.warn("Não consegui ler o mapa", e);
+		}
+	}
+
+	static void save() {
+		if (current == null || !changed) return;
+		changed = false;
+		try {
+			Path path = file(current);
+			Files.createDirectories(path.getParent());
+			try (var out = new DataOutputStream(new GZIPOutputStream(Files.newOutputStream(path)))) {
+				out.writeInt(CHUNKS.size());
+				for (var entry : CHUNKS.entrySet()) {
+					out.writeLong(entry.getKey());
+					for (int color : entry.getValue()) out.writeInt(color);
+				}
+			}
+		} catch (IOException e) {
+			ForjaClient.LOGGER.warn("Não consegui salvar o mapa", e);
+		}
+	}
+}
+
+// o mapa vira uma textura: um único desenho por quadro em vez de milhares
+final class MapView {
+	private final String name;
+	private final boolean round;
+	private DynamicTexture texture;
+	private int width, height;
+	private String last;
+	private long time;
+
+	MapView(String name, boolean round) {
+		this.name = name;
+		this.round = round;
+	}
+
+	void draw(GuiGraphicsExtractor g, int x, int y, int w, int h, double centerX, double centerZ, double pixelsPerBlock) {
+		if (texture == null || w != width || h != height) {
+			width = w;
+			height = h;
+			texture = new DynamicTexture(() -> "forjaclient " + name, new NativeImage(w, h, true));
+			Minecraft.getInstance().getTextureManager().register(ForjaClient.id(name), texture);
+			last = null;
+		}
+		String state = Math.floor(centerX * pixelsPerBlock) + " " + Math.floor(centerZ * pixelsPerBlock) + " " + pixelsPerBlock;
+		if (!state.equals(last) || System.currentTimeMillis() - time > 500) {
+			last = state;
+			time = System.currentTimeMillis();
+			update(centerX, centerZ, pixelsPerBlock);
+		}
+		g.blit(GuiPipeline.TEXTURED, ForjaClient.id(name), x, y, 0f, 0f, w, h, w, h);
+	}
+
+	private void update(double centerX, double centerZ, double ppb) {
+		NativeImage image = texture.getPixels();
+		int[] chunk = null;
+		int lastX = Integer.MIN_VALUE, lastZ = Integer.MIN_VALUE;
+		double radius = width / 2.0;
+		for (int py = 0; py < height; py++) {
+			int bz = (int) Math.floor(centerZ + (py - height / 2.0) / ppb);
+			for (int px = 0; px < width; px++) {
+				if (round && Math.hypot(px + 0.5 - radius, py + 0.5 - radius) > radius) {
+					image.setPixel(px, py, 0);
+					continue;
+				}
+				int bx = (int) Math.floor(centerX + (px - width / 2.0) / ppb);
+				if (bx >> 4 != lastX || bz >> 4 != lastZ) {
+					lastX = bx >> 4;
+					lastZ = bz >> 4;
+					chunk = MapData.chunk(lastX, lastZ);
+				}
+				// o que ainda não foi explorado fica com um xadrez escuro
+				int color = chunk != null ? chunk[(bz & 15) * 16 + (bx & 15)]
+						: ((bx >> 4) + (bz >> 4) & 1) == 0 ? 0xFF14141A : 0xFF18181F;
+				image.setPixel(px, py, color);
+			}
+		}
+		texture.upload();
+	}
+}
+
+// ping medido abrindo uma conexão com o servidor a cada 3 segundos
+final class Ping {
+	private static volatile long value = -1;
+	private static long time;
+
+	static String text() {
+		Minecraft mc = Minecraft.getInstance();
+		var server = mc.getCurrentServer();
+		if (mc.getSingleplayerServer() != null || server == null) return "Ping: mundo local";
+		if (System.currentTimeMillis() - time > 3000) {
+			time = System.currentTimeMillis();
+			String ip = server.ip;
+			Thread thread = new Thread(() -> measure(ip), "forjaclient-ping");
+			thread.setDaemon(true);
+			thread.start();
+		}
+		if (value >= 0) return "Ping: " + value + " ms";
+		var info = mc.getConnection() == null ? null : mc.getConnection().getPlayerInfo(mc.player.getUUID());
+		return info == null ? "Ping: ..." : "Ping: " + info.getLatency() + " ms";
+	}
+
+	private static void measure(String ip) {
+		int colon = ip.lastIndexOf(':');
+		try (Socket socket = new Socket()) {
+			String host = colon < 0 ? ip : ip.substring(0, colon);
+			int port = colon < 0 ? 25565 : Integer.parseInt(ip.substring(colon + 1));
+			long start = System.nanoTime();
+			socket.connect(new InetSocketAddress(host, port), 2000);
+			value = (System.nanoTime() - start) / 1_000_000;
+		} catch (IOException | IllegalArgumentException e) {
+			value = -1;
 		}
 	}
 }

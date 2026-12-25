@@ -35,26 +35,47 @@ public class ForjaTitleScreen extends Screen {
 	}
 
 	@Override
-		public void extractBackground(GuiGraphicsExtractor g) {
-		g.fillGradient(0, 0, width, height, 0xFF2B1608, 0xFF0B0B10);
-		// brasas subindo, como numa forja
+	public void extractBackground(GuiGraphicsExtractor g) {
 		double t = System.currentTimeMillis() / 1000.0;
-		for (int i = 0; i < 90; i++) {
-			double speed = 14 + (i * 7) % 23;
-			int ey = height - (int) ((t * speed + i * 53) % (height + 10));
-			int ex = (int) ((i * 97L) % Math.max(1, width) + Math.sin(t + i) * 8);
-			int size = 1 + i % 3;
-			int alpha = Math.max(0, Math.min(255, ey * 255 / Math.max(1, height)));
-			g.fill(ex, ey, ex + size, ey + size, (alpha << 24) | (i % 2 == 0 ? 0xFF7A18 : 0xFFC040));
+		g.fillGradient(0, 0, width, height, 0xFF0A0B1A, 0xFF4A1C0C);
+		for (int i = 0; i < 70; i++) {
+			int x = (int) ((i * 137L) % Math.max(1, width));
+			int y = (int) ((i * 71L) % Math.max(1, height / 2));
+			int alpha = 90 + (int) (80 * Math.sin(t * 2 + i));
+			g.fill(x, y, x + 1, y + 1, alpha << 24 | 0xFFFFFF);
 		}
-		g.fillGradient(0, height * 2 / 3, width, height, 0x00FF5A00, 0x60FF5A00);
-		g.fill(width / 2 - 108, height / 2 - 74, width / 2 + 108, height / 2 + 70, 0xA0000000);
-		g.fill(width / 2 - 100, height / 2 - 42, width / 2 + 100, height / 2 - 40, 0xFFFFAA00);
-		g.centeredText(font, "F O R J A   C L I E N T", width / 2, height / 2 - 60 + (int) Math.round(Math.sin(t * 2) * 2),
-				0xFFFF0000 | (170 + (int) (50 * Math.sin(t * 3))) << 8);
+		// três camadas de montanhas em blocos, andando em velocidades diferentes
+		mountains(g, t * 3, height * 0.62, 34, 0xFF2A1424);
+		mountains(g, t * 7 + 300, height * 0.74, 28, 0xFF1C0E18);
+		mountains(g, t * 13 + 700, height * 0.87, 20, 0xFF0E080D);
+		g.fillGradient(0, height * 2 / 3, width, height, 0x00FF5A00, 0x70FF5A00);
+		for (int i = 0; i < 70; i++) {
+			int y = height - (int) ((t * (14 + (i * 7) % 23) + i * 53) % (height + 10));
+			int x = (int) ((i * 97L) % Math.max(1, width) + Math.sin(t + i) * 8);
+			int size = 1 + i % 2;
+			int alpha = Math.clamp(y * 255 / Math.max(1, height), 0, 255);
+			g.fill(x, y, x + size, y + size, alpha << 24 | (i % 2 == 0 ? 0xFF7A18 : 0xFFC040));
+		}
+		// logo grande com sombra
+		g.pose().pushMatrix();
+		g.pose().translate(width / 2f, height / 2f - 86 + (float) Math.sin(t * 1.5) * 2);
+		g.pose().scale(4f);
+		g.centeredText(font, "FORJA", 1, 1, 0xFF5A1E00);
+		g.centeredText(font, "FORJA", 0, 0, 0xFFFFA21A);
+		g.pose().popMatrix();
+		g.centeredText(font, "C  L  I  E  N  T", width / 2, height / 2 - 46, 0xFFFFE0B0);
 		String version = FabricLoader.getInstance().getModContainer(ForjaClient.MOD_ID).orElseThrow()
 				.getMetadata().getVersion().getFriendlyString();
 		g.text(font, "ForjaClient " + version, 4, height - 12, 0xFFAAAAAA);
+	}
+
+	private void mountains(GuiGraphicsExtractor g, double offset, double base, int size, int color) {
+		int shift = (int) offset % 8;
+		for (int x = -shift; x < width; x += 8) {
+			double wx = (x + (int) offset) / 60.0;
+			int top = (int) (base - (Math.sin(wx) + Math.sin(wx * 2.3) * 0.5) * size);
+			g.fill(x, top / 4 * 4, x + 8, height, color);
+		}
 	}
 
 	// botão com o visual do ForjaClient
@@ -64,6 +85,14 @@ public class ForjaTitleScreen extends Screen {
 
 		ForjaButton(int x, int y, int w, int h, Component text, Button.OnPress press) {
 			super(x, y, w, h, text, press, DEFAULT_NARRATION);
+		}
+
+		private static void round(GuiGraphicsExtractor g, int x, int y, int w, int h, int color) {
+			g.fill(x + 2, y, x + w - 2, y + 1, color);
+			g.fill(x + 1, y + 1, x + w - 1, y + 2, color);
+			g.fill(x, y + 2, x + w, y + h - 2, color);
+			g.fill(x + 1, y + h - 2, x + w - 1, y + h - 1, color);
+			g.fill(x + 2, y + h - 1, x + w - 2, y + h, color);
 		}
 
 		@Override
@@ -76,10 +105,15 @@ public class ForjaTitleScreen extends Screen {
 			float step = Math.min(100, now - last) / 150f;
 			last = now;
 			glow = Math.clamp(glow + (over ? step : -step), 0f, 1f);
-			g.fill(x, y, x + width, y + height, 0xD0151010);
-			g.fill(x, y, x + (int) (width * glow), y + height, 0xE07A3200);
-			g.fill(x, y, x + 3 + (int) (3 * glow), y + height, 0xFFFFAA00);
-			g.fill(x, y + height - 1, x + width, y + height, 0x80FFAA00);
+			// cantos arredondados, sombra e brilho; cresce um pouco com o mouse em cima
+			int grow = Math.round(3 * glow);
+			x -= grow;
+			int w = width + grow * 2;
+			round(g, x + 1, y + 2, w, height, 0x70000000);
+			round(g, x, y, w, height, over ? 0xFFFFB02E : 0xFF5C3A28);
+			round(g, x + 1, y + 1, w - 2, height - 2, 0xF0181216);
+			g.fillGradient(x + 2, y + 2, x + w - 2, y + height - 2,
+					(int) (40 + 150 * glow) << 24 | 0xC85000, (int) (20 + 90 * glow) << 24 | 0x702000);
 			g.centeredText(Minecraft.getInstance().font, getMessage().getString(), x + width / 2, y + (height - 8) / 2,
 					over ? 0xFFFFE08A : 0xFFFFFFFF);
 		}
