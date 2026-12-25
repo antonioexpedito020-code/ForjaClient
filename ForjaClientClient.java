@@ -47,7 +47,7 @@ public class ForjaClientClient implements ClientModInitializer {
 
 		ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
 			if (screen instanceof TitleScreen) {
-				ScreenEvents.afterExtract(screen).register((s, g) -> g.text(client.font, "ForjaClient", 4, 4, 0xFFFFAA00));
+				ScreenEvents.afterExtract(screen).register((s, g) -> g.text(client.font, "ForjaClient " + FabricLoader.getInstance().getModContainer(ForjaClient.MOD_ID).orElseThrow().getMetadata().getVersion().getFriendlyString(), 4, 4, 0xFFFFAA00));
 			}
 		});
 
