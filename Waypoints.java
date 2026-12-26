@@ -5,6 +5,11 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.GuiPipeline;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ResolvableProfile;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Enemy;
@@ -23,6 +28,7 @@ import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -396,7 +402,12 @@ final class Radar {
 
 	static void draw(GuiGraphicsExtractor g, Projection map) {
 		Minecraft mc = Minecraft.getInstance();
-		for (var entity : mc.level.entitiesForRendering()) {
+		List<Entity> near = new ArrayList<>();
+		mc.level.entitiesForRendering().forEach(near::add);
+		near.sort(Comparator.comparingDouble((Entity e) -> e.distanceToSqr(mc.player)));
+		int shown = 0;
+		for (Entity entity : near) {
+			if (shown >= 40) break;
 			if (entity == mc.player || entity.isInvisible()) continue;
 			boolean person = entity instanceof Player;
 			String option;
@@ -419,11 +430,32 @@ final class Radar {
 			if (!ForjaClientClient.MAP_OPTIONS.get(option)) continue;
 			int[] p = map.at(entity.getX(), entity.getZ());
 			if (p == null) continue;
-			int r = person ? 2 : 1;
-			g.fill(p[0] - r - 1, p[1] - r - 1, p[0] + r + 1, p[1] + r + 1, 0xFF000000);
-			g.fill(p[0] - r, p[1] - r, p[0] + r, p[1] + r, color);
+			shown++;
+			// cabeça do jogador, ovo do mob ou o próprio item, em miniatura
+			ItemStack icon;
+			if (entity instanceof Player player) {
+				icon = new ItemStack(Items.PLAYER_HEAD);
+				icon.set(DataComponents.PROFILE, ResolvableProfile.createResolved(player.getGameProfile()));
+			} else if (entity instanceof ItemEntity item) {
+				icon = item.getItem();
+			} else {
+				icon = entity.getPickResult();
+			}
+			int half = person ? 6 : 5;
+			if (icon == null || icon.isEmpty()) {
+				g.fill(p[0] - 2, p[1] - 2, p[0] + 2, p[1] + 2, color);
+			} else {
+				// moldura na cor do tipo
+				g.fill(p[0] - half, p[1] - half, p[0] + half, p[1] + half, color);
+				g.fill(p[0] - half + 1, p[1] - half + 1, p[0] + half - 1, p[1] + half - 1, 0xC0101014);
+				g.pose().pushMatrix();
+				g.pose().translate(p[0] - half + 1f, p[1] - half + 1f);
+				g.pose().scale((half - 1) / 8f);
+				g.item(icon, 0, 0);
+				g.pose().popMatrix();
+			}
 			if (person && ForjaClientClient.MAP_OPTIONS.get("Nomes")) {
-				g.centeredText(mc.font, entity.getName().getString(), p[0], p[1] + 4, 0xFFFFFFFF);
+				g.centeredText(mc.font, entity.getName().getString(), p[0], p[1] + 7, 0xFFFFFFFF);
 			}
 		}
 	}

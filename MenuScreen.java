@@ -94,9 +94,17 @@ public class MenuScreen extends Screen {
 		@Override
 		public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
 			if (!dragging) return super.mouseDragged(event, dx, dy);
-			selected.x = (int) Math.clamp(event.x() - offsetX, 0, width - 10);
-			selected.y = (int) Math.clamp(event.y() - offsetY, 0, height - 10);
+			selected.x = snap((int) (event.x() - offsetX), selected.w * selected.size / 100, width);
+			selected.y = snap((int) (event.y() - offsetY), selected.h * selected.size / 100, height);
 			return true;
+		}
+
+		// alinha nas bordas e no meio da tela
+		private static int snap(int value, int size, int screen) {
+			for (int guide : new int[] {4, (screen - size) / 2, screen - size - 4}) {
+				if (Math.abs(value - guide) < 6) return Math.max(0, guide);
+			}
+			return Math.clamp(value / 2 * 2, 0, screen - 10);
 		}
 
 		@Override
@@ -141,7 +149,8 @@ public class MenuScreen extends Screen {
 	// mapa em tela cheia: arraste o terreno, rodinha dá zoom, dois cliques marcam, botão direito apaga
 	static final class BigMap extends Screen {
 		private final MapView view = new MapView(false, -6000);
-		private double centerX, centerZ, zoom = 2;
+		private double centerX, centerZ, zoom = 2, target = 2;
+		private double mouseX, mouseY;
 		private boolean started, follow = true;
 
 		BigMap() {
@@ -157,8 +166,8 @@ public class MenuScreen extends Screen {
 			}
 			int x = width - 84;
 			button(x, 24, "Meu local", () -> follow = true);
-			button(x, 46, "Zoom +", () -> zoom = Math.min(8, zoom * 2));
-			button(x, 68, "Zoom -", () -> zoom = Math.max(0.5, zoom / 2));
+			button(x, 46, "Zoom +", () -> target = Math.min(8, target * 2));
+			button(x, 68, "Zoom -", () -> target = Math.max(0.5, target / 2));
 			button(x, 90, "Waypoints", () -> minecraft.gui.setScreen(new Manager(this)));
 			button(x, 112, "Exibir", () -> minecraft.gui.setScreen(new MapSettings(this)));
 			button(x, 134, "Fechar", this::onClose);
@@ -206,13 +215,16 @@ public class MenuScreen extends Screen {
 
 		@Override
 		public boolean mouseScrolled(double x, double y, double sideways, double amount) {
-			double next = Math.clamp(amount > 0 ? zoom * 2 : zoom / 2, 0.5, 8);
-			// o ponto debaixo do mouse continua no mesmo lugar
-			centerX += (x - width / 2.0) * (1 / zoom - 1 / next);
-			centerZ += (y - height / 2.0) * (1 / zoom - 1 / next);
-			zoom = next;
-			follow = false;
+			mouseX = x;
+			mouseY = y;
+			target = Math.clamp(amount > 0 ? target * 2 : target / 2, 0.5, 8);
 			return true;
+		}
+
+		@Override
+		public void mouseMoved(double x, double y) {
+			mouseX = x;
+			mouseY = y;
 		}
 
 		@Override
@@ -227,13 +239,29 @@ public class MenuScreen extends Screen {
 				centerX = minecraft.player.getX();
 				centerZ = minecraft.player.getZ();
 			}
+			if (zoom != target) {
+				double next = Math.abs(target - zoom) < 0.02 ? target : zoom + (target - zoom) * 0.25;
+				// o ponto sob o mouse fica parado durante o zoom
+				if (!follow) {
+					centerX += (mouseX - width / 2.0) * (1 / zoom - 1 / next);
+					centerZ += (mouseY - height / 2.0) * (1 / zoom - 1 / next);
+				}
+				zoom = next;
+			}
 			view.draw(g, 0, 0, width, height, centerX, centerZ, zoom);
+			var used = new java.util.ArrayList<int[]>();
 			for (var p : Waypoints.points()) {
 				if (!p.visible()) continue;
 				int x = screenX(p.x() + 0.5);
 				int y = screenY(p.z() + 0.5);
 				Waypoints.diamond(g, x, y, 5, p.color());
-				g.centeredText(font, p.name(), x, y + 8, 0xFFFFFFFF);
+				int half = font.width(p.name()) / 2;
+				int textY = y + 8;
+				for (int[] box : used) {
+					if (Math.abs(box[0] - x) < box[2] + half && Math.abs(box[1] - textY) < 10) textY = box[1] + 10;
+				}
+				used.add(new int[] {x, textY, half});
+				g.centeredText(font, p.name(), x, textY, 0xFFFFFFFF);
 			}
 			Radar.draw(g, (wx, wz) -> {
 				int x = screenX(wx);
@@ -243,7 +271,8 @@ public class MenuScreen extends Screen {
 			Waypoints.diamond(g, screenX(minecraft.player.getX()), screenY(minecraft.player.getZ()), 4, 0xFFFFFFFF);
 			g.fill(0, 0, width, 16, 0xC0101014);
 			g.fill(0, height - 16, width, height, 0xC0101014);
-			g.centeredText(font, "X: " + (int) Math.floor(centerX) + "  Z: " + (int) Math.floor(centerZ), width / 2, 4, 0xFFFFAA00);
+			g.centeredText(font, "X: " + (int) Math.floor(centerX + (mouseX - width / 2.0) / zoom)
+					+ "  Z: " + (int) Math.floor(centerZ + (mouseY - height / 2.0) / zoom), width / 2, 4, 0xFFFFAA00);
 			g.centeredText(font, "Arraste: mover | Rodinha: zoom | Dois cliques: marcar | Direito no ponto: apagar",
 					width / 2, height - 12, 0xFFCCCCCC);
 		}
@@ -254,6 +283,8 @@ public class MenuScreen extends Screen {
 		private static final int ROWS = 7;
 		private final Screen parent;
 		private int page;
+		private String confirm;
+		private java.util.List<Waypoints.Point> list = java.util.List.of();
 
 		Manager(Screen parent) {
 			super(Component.literal("Waypoints"));
@@ -262,7 +293,10 @@ public class MenuScreen extends Screen {
 
 		@Override
 		protected void init() {
-			var points = Waypoints.points();
+			var player = minecraft.player;
+			list = Waypoints.points().stream().sorted(java.util.Comparator.comparingDouble(
+					(Waypoints.Point p) -> Math.hypot(p.x() - player.getX(), p.z() - player.getZ()))).toList();
+			var points = list;
 			int pages = Math.max(1, (points.size() + ROWS - 1) / ROWS);
 			page = Math.min(page, pages - 1);
 			int x = width / 2 - 160;
@@ -278,7 +312,10 @@ public class MenuScreen extends Screen {
 						(p.colorIndex() + 1) % Waypoints.PALETTE.length, p.visible()));
 				button(x + 222, y, 50, p.visible() ? "Ocultar" : "Mostrar",
 						() -> Waypoints.edit(p, name.getValue(), p.colorIndex(), !p.visible()));
-				button(x + 274, y, 46, "Apagar", () -> Waypoints.remove(p));
+				button(x + 274, y, 46, p.key().equals(confirm) ? "Certeza?" : "Apagar", () -> {
+					if (p.key().equals(confirm)) Waypoints.remove(p);
+					else confirm = p.key();
+				});
 				y += 22;
 			}
 			button(x, height - 24, 70, "Anterior", () -> page = Math.max(0, page - 1));
@@ -303,7 +340,7 @@ public class MenuScreen extends Screen {
 		@Override
 		public void extractBackground(GuiGraphicsExtractor g) {
 			g.fill(0, 0, width, height, 0xE0101014);
-			var points = Waypoints.points();
+			var points = list;
 			g.centeredText(font, "WAYPOINTS (" + points.size() + ")", width / 2, 10, 0xFFFFAA00);
 			for (int i = page * ROWS; i < Math.min(points.size(), (page + 1) * ROWS); i++) {
 				var p = points.get(i);

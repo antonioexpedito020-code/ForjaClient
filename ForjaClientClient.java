@@ -12,6 +12,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
@@ -78,8 +79,8 @@ public class ForjaClientClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		for (String name : new String[] {"FPS", "Coordenadas", "Direção", "Ping", "Teclas", "Armadura", "Sprint automático", "Waypoints", "Minimapa", "Efeitos", "Menu Forja"}) OPTIONS.put(name, true);
-		for (String name : new String[] {"Jogadores", "Nomes", "Monstros", "Animais", "Itens", "Coordenadas"}) {
-			MAP_OPTIONS.put(name, !name.equals("Itens"));
+		for (String name : new String[] {"Jogadores", "Nomes", "Monstros", "Animais", "Itens", "Coordenadas", "Girar"}) {
+			MAP_OPTIONS.put(name, !name.equals("Itens") && !name.equals("Girar"));
 		}
 		load();
 
@@ -99,6 +100,17 @@ public class ForjaClientClient implements ClientModInitializer {
 		ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
 			if (screen instanceof SelectWorldScreen || screen instanceof JoinMultiplayerScreen) {
 				ScreenEvents.afterBackground(screen).register((s, g) -> ForjaTitleScreen.background(g, s.width, s.height));
+			}
+		});
+
+		ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
+			if (screen instanceof PauseScreen) {
+				ScreenEvents.afterBackground(screen).register((s, g) -> {
+					g.fillGradient(0, 0, s.width, s.height, 0x400A0B1A, 0xB04A1C0C);
+					g.fill(0, s.height - 18, s.width, s.height, 0xC0101014);
+					g.fill(0, s.height - 19, s.width, s.height - 18, 0xFFFFAA00);
+					g.centeredText(client.font, "FORJA CLIENT", s.width / 2, s.height - 13, 0xFFFFAA00);
+				});
 			}
 		});
 
@@ -252,7 +264,7 @@ public class ForjaClientClient implements ClientModInitializer {
 				EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.MAINHAND}) {
 			ItemStack item = mc.player.getItemBySlot(slot);
 			if (item.isEmpty()) continue;
-			if (ARMOR.background) g.fill(-2, y - 1, 66, y + 17, 0x90000000);
+			if (ARMOR.background) panel(g, -2, y - 1, 68, 17);
 			g.item(item, 0, y);
 			if (item.isDamageableItem()) {
 				int max = item.getMaxDamage();
@@ -280,11 +292,20 @@ public class ForjaClientClient implements ClientModInitializer {
 		double px = mc.player.getX();
 		double pz = mc.player.getZ();
 		disc(g, r, r, 0xFF15151B);
+		// com "Girar", o que está à sua frente fica sempre em cima
+		float angle = MAP_OPTIONS.get("Girar") ? (float) Math.toRadians(180 - mc.player.getYRot()) : 0f;
+		double cos = Math.cos(angle), sin = Math.sin(angle);
+		g.pose().pushMatrix();
+		g.pose().translate((float) r, (float) r);
+		g.pose().rotate(angle);
+		g.pose().translate((float) -r, (float) -r);
 		MINIMAP.draw(g, 0, 0, MAP_SIZE, MAP_SIZE, px, pz, miniZoom);
+		g.pose().popMatrix();
 		Radar.draw(g, (wx, wz) -> {
 			double dx = (wx - px) * miniZoom;
 			double dz = (wz - pz) * miniZoom;
-			return Math.hypot(dx, dz) > r - 3 ? null : new int[] {r + (int) dx, r + (int) dz};
+			return Math.hypot(dx, dz) > r - 3 ? null
+					: new int[] {r + (int) (dx * cos - dz * sin), r + (int) (dx * sin + dz * cos)};
 		});
 		if (OPTIONS.get("Waypoints")) {
 			for (var p : Waypoints.points()) {
@@ -292,21 +313,31 @@ public class ForjaClientClient implements ClientModInitializer {
 				double dx = (p.x() - px) * miniZoom;
 				double dz = (p.z() - pz) * miniZoom;
 				double far = Math.max(1, Math.hypot(dx, dz) / (r - 4));
-				Waypoints.diamond(g, r + (int) (dx / far), r + (int) (dz / far), 3, p.color());
+				int x = r + (int) ((dx * cos - dz * sin) / far);
+				int z = r + (int) ((dx * sin + dz * cos) / far);
+				Waypoints.diamond(g, x, z, 3, p.color());
+				g.pose().pushMatrix();
+				g.pose().translate((float) x, z + 4f);
+				g.pose().scale(0.5f);
+				g.centeredText(mc.font, Math.round(Math.hypot(p.x() - px, p.z() - pz)) + "m", 0, 0, 0xFFFFFFFF);
+				g.pose().popMatrix();
 			}
 		}
 		var look = mc.player.getLookAngle();
 		double len = Math.max(0.01, Math.hypot(look.x, look.z));
+		double lookX = look.x * cos - look.z * sin, lookZ = look.x * sin + look.z * cos;
 		for (int i = 4; i <= 8; i += 2) {
-			int x = r + (int) Math.round(look.x / len * i);
-			int z = r + (int) Math.round(look.z / len * i);
+			int x = r + (int) Math.round(lookX / len * i);
+			int z = r + (int) Math.round(lookZ / len * i);
 			g.fill(x, z, x + 1, z + 1, 0xFFFFFFFF);
 		}
 		Waypoints.diamond(g, r, r, 2, 0xFFFFFFFF);
-		g.centeredText(mc.font, "N", r, -3, 0xFFFF5555);
-		g.centeredText(mc.font, "S", r, MAP_SIZE - 5, 0xFFFFFFFF);
-		g.centeredText(mc.font, "O", 0, r - 4, 0xFFFFFFFF);
-		g.centeredText(mc.font, "L", MAP_SIZE, r - 4, 0xFFFFFFFF);
+		String[] names = {"N", "L", "S", "O"};
+		for (int i = 0; i < 4; i++) {
+			double direction = angle + i * Math.PI / 2;
+			g.centeredText(mc.font, names[i], r + (int) Math.round(Math.sin(direction) * r),
+					r - 4 - (int) Math.round(Math.cos(direction) * r), i == 0 ? 0xFFFF5555 : 0xFFFFFFFF);
+		}
 		if (MAP_OPTIONS.get("Coordenadas")) {
 			g.centeredText(mc.font, mc.player.getBlockX() + " " + mc.player.getBlockY() + " " + mc.player.getBlockZ(),
 					r, MAP_SIZE + 7, 0xFFFFFFFF);
@@ -320,6 +351,12 @@ public class ForjaClientClient implements ClientModInitializer {
 			int half = (int) Math.sqrt(Math.max(0, radius * radius - (dy + 1.5) * (dy + 1.5)));
 			g.fill(center - half, center + dy, center + half, center + Math.min(radius, dy + 3), color);
 		}
+	}
+
+	private static void panel(GuiGraphicsExtractor g, int x, int y, int w, int h) {
+		g.fill(x + 1, y, x + w - 1, y + 1, 0x90000000);
+		g.fill(x, y + 1, x + w, y + h - 1, 0x90000000);
+		g.fill(x + 1, y + h - 1, x + w - 1, y + h, 0x90000000);
 	}
 
 	private static void begin(GuiGraphicsExtractor g, Block b) {
@@ -337,7 +374,7 @@ public class ForjaClientClient implements ClientModInitializer {
 		b.w = width;
 		b.h = lines.size() * 11;
 		if (b.background) {
-			g.fill(-2, -2, width + 2, lines.size() * 11, 0x90000000);
+			panel(g, -3, -3, width + 6, lines.size() * 11 + 4);
 		}
 		int y = 0;
 		for (String line : lines) {

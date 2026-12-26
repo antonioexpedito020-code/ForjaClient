@@ -88,6 +88,7 @@ public class ForjaTitleScreen extends Screen {
 	static final class ForjaButton extends Button.Plain {
 		private float glow;
 		private long last;
+		private final long born = System.currentTimeMillis();
 
 		ForjaButton(int x, int y, int w, int h, Component text, Button.OnPress press) {
 			super(x, y, w, h, text, press, DEFAULT_NARRATION);
@@ -113,6 +114,8 @@ public class ForjaTitleScreen extends Screen {
 			glow = Math.clamp(glow + (over ? step : -step), 0f, 1f);
 			// cantos arredondados, sombra e brilho; cresce um pouco com o mouse em cima
 			int grow = Math.round(3 * glow);
+			float open = Math.min(1f, (now - born) / 220f);
+			x -= Math.round((1 - open) * (1 - open) * 40);
 			x -= grow;
 			int w = width + grow * 2;
 			round(g, x + 1, y + 2, w, height, 0x70000000);
@@ -120,8 +123,20 @@ public class ForjaTitleScreen extends Screen {
 			round(g, x + 1, y + 1, w - 2, height - 2, 0xF0181216);
 			g.fillGradient(x + 2, y + 2, x + w - 2, y + height - 2,
 					(int) (40 + 150 * glow) << 24 | 0xC85000, (int) (20 + 90 * glow) << 24 | 0x702000);
-			g.centeredText(Minecraft.getInstance().font, getMessage().getString(), x + width / 2, y + (height - 8) / 2,
-					over ? 0xFFFFE08A : 0xFFFFFFFF);
+			var font = Minecraft.getInstance().font;
+			String label = getMessage().getString();
+			int textColor = over ? 0xFFFFE08A : 0xFFFFFFFF;
+			boolean on = label.endsWith(": ligado") || label.endsWith(": sim");
+			if (on || label.endsWith(": desligado") || label.endsWith(": não")) {
+				// opções viram uma chave liga/desliga
+				g.text(font, label.substring(0, label.lastIndexOf(':')), x + 6, y + (height - 8) / 2, textColor);
+				int sx = x + w - 24;
+				int sy = y + (height - 9) / 2;
+				round(g, sx, sy, 19, 9, on ? 0xFFE07A10 : 0xFF45404A);
+				round(g, on ? sx + 11 : sx + 1, sy + 1, 7, 7, 0xFFFFFFFF);
+			} else {
+				g.centeredText(font, label, x + w / 2, y + (height - 8) / 2, textColor);
+			}
 		}
 	}
 }
