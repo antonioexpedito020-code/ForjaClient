@@ -1,6 +1,7 @@
 package com.example.client;
 
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -27,6 +28,7 @@ public class MenuScreen extends Screen {
 		add(0, y, Component.literal("Ajustar HUD"), btn -> minecraft.gui.setScreen(new Adjust(this)));
 		add(1, y, Component.literal("Apagar waypoints"), btn -> Waypoints.clear());
 		add(0, y + 22, Component.literal("Fechar"), btn -> onClose());
+		add(1, y + 22, Component.literal("Opções do mapa"), btn -> minecraft.gui.setScreen(new MapSettings(this)));
 	}
 
 	private void add(int column, int y, Component text, Button.OnPress press) {
@@ -138,7 +140,7 @@ public class MenuScreen extends Screen {
 
 	// mapa em tela cheia: arraste o terreno, rodinha dá zoom, dois cliques marcam, botão direito apaga
 	static final class BigMap extends Screen {
-		private final MapView view = new MapView(false, 3);
+		private final MapView view = new MapView(false, -6000);
 		private double centerX, centerZ, zoom = 2;
 		private boolean started, follow = true;
 
@@ -157,7 +159,9 @@ public class MenuScreen extends Screen {
 			button(x, 24, "Meu local", () -> follow = true);
 			button(x, 46, "Zoom +", () -> zoom = Math.min(8, zoom * 2));
 			button(x, 68, "Zoom -", () -> zoom = Math.max(0.5, zoom / 2));
-			button(x, 90, "Fechar", this::onClose);
+			button(x, 90, "Waypoints", () -> minecraft.gui.setScreen(new Manager(this)));
+			button(x, 112, "Exibir", () -> minecraft.gui.setScreen(new MapSettings(this)));
+			button(x, 134, "Fechar", this::onClose);
 		}
 
 		private void button(int x, int y, String text, Runnable action) {
@@ -225,17 +229,130 @@ public class MenuScreen extends Screen {
 			}
 			view.draw(g, 0, 0, width, height, centerX, centerZ, zoom);
 			for (var p : Waypoints.points()) {
+				if (!p.visible()) continue;
 				int x = screenX(p.x() + 0.5);
 				int y = screenY(p.z() + 0.5);
 				Waypoints.diamond(g, x, y, 5, p.color());
 				g.centeredText(font, p.name(), x, y + 8, 0xFFFFFFFF);
 			}
+			Radar.draw(g, (wx, wz) -> {
+				int x = screenX(wx);
+				int y = screenY(wz);
+				return x < 0 || y < 0 || x > width || y > height ? null : new int[] {x, y};
+			});
 			Waypoints.diamond(g, screenX(minecraft.player.getX()), screenY(minecraft.player.getZ()), 4, 0xFFFFFFFF);
 			g.fill(0, 0, width, 16, 0xC0101014);
 			g.fill(0, height - 16, width, height, 0xC0101014);
 			g.centeredText(font, "X: " + (int) Math.floor(centerX) + "  Z: " + (int) Math.floor(centerZ), width / 2, 4, 0xFFFFAA00);
 			g.centeredText(font, "Arraste: mover | Rodinha: zoom | Dois cliques: marcar | Direito no ponto: apagar",
 					width / 2, height - 12, 0xFFCCCCCC);
+		}
+	}
+
+	// lista de waypoints: renomear (Salvar), trocar cor, esconder ou apagar
+	static final class Manager extends Screen {
+		private static final int ROWS = 7;
+		private final Screen parent;
+		private int page;
+
+		Manager(Screen parent) {
+			super(Component.literal("Waypoints"));
+			this.parent = parent;
+		}
+
+		@Override
+		protected void init() {
+			var points = Waypoints.points();
+			int pages = Math.max(1, (points.size() + ROWS - 1) / ROWS);
+			page = Math.min(page, pages - 1);
+			int x = width / 2 - 160;
+			int y = 28;
+			for (int i = page * ROWS; i < Math.min(points.size(), (page + 1) * ROWS); i++) {
+				var p = points.get(i);
+				EditBox name = new EditBox(font, x, y, 130, 19, Component.literal("Nome"));
+				name.setMaxLength(24);
+				name.setValue(p.name());
+				addRenderableWidget(name);
+				button(x + 134, y, 44, "Salvar", () -> Waypoints.edit(p, name.getValue(), p.colorIndex(), p.visible()));
+				button(x + 180, y, 40, "Cor", () -> Waypoints.edit(p, name.getValue(),
+						(p.colorIndex() + 1) % Waypoints.PALETTE.length, p.visible()));
+				button(x + 222, y, 50, p.visible() ? "Ocultar" : "Mostrar",
+						() -> Waypoints.edit(p, name.getValue(), p.colorIndex(), !p.visible()));
+				button(x + 274, y, 46, "Apagar", () -> Waypoints.remove(p));
+				y += 22;
+			}
+			button(x, height - 24, 70, "Anterior", () -> page = Math.max(0, page - 1));
+			button(x + 74, height - 24, 70, "Próxima", () -> page++);
+			button(x + 148, height - 24, 90, "Marcar aqui", Waypoints::add);
+			addRenderableWidget(new ForjaTitleScreen.ForjaButton(x + 242, height - 24, 78, 19, Component.literal("Voltar"),
+					btn -> onClose()));
+		}
+
+		private void button(int x, int y, int w, String text, Runnable action) {
+			addRenderableWidget(new ForjaTitleScreen.ForjaButton(x, y, w, 19, Component.literal(text), btn -> {
+				action.run();
+				rebuildWidgets();
+			}));
+		}
+
+		@Override
+		public void onClose() {
+			minecraft.gui.setScreen(parent);
+		}
+
+		@Override
+		public void extractBackground(GuiGraphicsExtractor g) {
+			g.fill(0, 0, width, height, 0xE0101014);
+			var points = Waypoints.points();
+			g.centeredText(font, "WAYPOINTS (" + points.size() + ")", width / 2, 10, 0xFFFFAA00);
+			for (int i = page * ROWS; i < Math.min(points.size(), (page + 1) * ROWS); i++) {
+				var p = points.get(i);
+				int y = 28 + (i - page * ROWS) * 22;
+				g.fill(width / 2 - 168, y, width / 2 - 163, y + 19, p.color());
+				g.text(font, p.x() + " " + p.y() + " " + p.z(), width / 2 + 166, y + 6, 0xFFAAAAAA);
+			}
+		}
+	}
+
+	static final class MapSettings extends Screen {
+		private final Screen parent;
+
+		MapSettings(Screen parent) {
+			super(Component.literal("Opções do mapa"));
+			this.parent = parent;
+		}
+
+		@Override
+		protected void init() {
+			int y = height / 2 - 80;
+			for (String name : ForjaClientClient.MAP_OPTIONS.keySet()) {
+				button(y, name + ": " + (ForjaClientClient.MAP_OPTIONS.get(name) ? "sim" : "não"),
+						() -> ForjaClientClient.MAP_OPTIONS.put(name, !ForjaClientClient.MAP_OPTIONS.get(name)));
+				y += 22;
+			}
+			button(y, "Zoom do minimapa: " + ForjaClientClient.miniZoom + "x", () -> ForjaClientClient.miniZoom =
+					ForjaClientClient.miniZoom >= 2 ? 0.5 : ForjaClientClient.miniZoom * 2);
+			addRenderableWidget(new ForjaTitleScreen.ForjaButton(width / 2 - 90, y + 26, 180, 19,
+					Component.literal("Voltar"), btn -> onClose()));
+		}
+
+		private void button(int y, String text, Runnable action) {
+			addRenderableWidget(new ForjaTitleScreen.ForjaButton(width / 2 - 90, y, 180, 19, Component.literal(text), btn -> {
+				action.run();
+				ForjaClientClient.save();
+				rebuildWidgets();
+			}));
+		}
+
+		@Override
+		public void onClose() {
+			minecraft.gui.setScreen(parent);
+		}
+
+		@Override
+		public void extractBackground(GuiGraphicsExtractor g) {
+			g.fill(0, 0, width, height, 0xE0101014);
+			g.centeredText(font, "O QUE APARECE NO MAPA", width / 2, height / 2 - 96, 0xFFFFAA00);
 		}
 	}
 }

@@ -12,6 +12,9 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
+import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 
@@ -27,6 +30,8 @@ import java.util.Properties;
 
 public class ForjaClientClient implements ClientModInitializer {
 	static final Map<String, Boolean> OPTIONS = new LinkedHashMap<>();
+	static final Map<String, Boolean> MAP_OPTIONS = new LinkedHashMap<>();
+	static double miniZoom = 1;
 	private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("forjaclient.properties");
 	private static final ArrayDeque<Long> LEFT = new ArrayDeque<>();
 	private static final ArrayDeque<Long> RIGHT = new ArrayDeque<>();
@@ -65,14 +70,17 @@ public class ForjaClientClient implements ClientModInitializer {
 	static final Block ARMOR = new Block("Armadura e itens", -1, -1);
 	static final Block POINTS = new Block("Waypoints", 180, 4);
 	static final Block MAP = new Block("Minimapa", 320, 4);
-	static final Block[] BLOCKS = {INFO, KEYS, ARMOR, POINTS, MAP};
+	static final Block[] BLOCKS = {INFO, KEYS, ARMOR, MAP};
 
 	private static final int MAP_SIZE = 90;
-	private static final MapView MINIMAP = new MapView(true, 1);
+	private static final MapView MINIMAP = new MapView(true, -5000);
 
 	@Override
 	public void onInitializeClient() {
 		for (String name : new String[] {"FPS", "Coordenadas", "Direção", "Ping", "Teclas", "Armadura", "Sprint automático", "Waypoints", "Minimapa", "Efeitos", "Menu Forja"}) OPTIONS.put(name, true);
+		for (String name : new String[] {"Jogadores", "Nomes", "Monstros", "Animais", "Itens", "Coordenadas"}) {
+			MAP_OPTIONS.put(name, !name.equals("Itens"));
+		}
 		load();
 
 		KeyMapping.Category category = KeyMapping.Category.register(ForjaClient.id("main"));
@@ -87,6 +95,12 @@ public class ForjaClientClient implements ClientModInitializer {
 
 		KeyMapping bigMap = KeyMappingHelper.registerKeyMapping(
 				new KeyMapping("Mapa grande", InputConstants.KEY_M, category));
+
+		ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
+			if (screen instanceof SelectWorldScreen || screen instanceof JoinMultiplayerScreen) {
+				ScreenEvents.afterBackground(screen).register((s, g) -> ForjaTitleScreen.background(g, s.width, s.height));
+			}
+		});
 
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			while (bigMap.consumeClick()) {
@@ -128,6 +142,12 @@ public class ForjaClientClient implements ClientModInitializer {
 			ForjaClient.LOGGER.warn("Não consegui ler as opções", e);
 		}
 		OPTIONS.replaceAll((name, on) -> Boolean.parseBoolean(saved.getProperty(name, on.toString())));
+		MAP_OPTIONS.replaceAll((name, on) -> Boolean.parseBoolean(saved.getProperty("mapa." + name, on.toString())));
+		miniZoom = switch (saved.getProperty("mapa.zoom", "1.0")) {
+			case "0.5" -> 0.5;
+			case "2.0" -> 2;
+			default -> 1;
+		};
 		for (Block b : BLOCKS) {
 			String[] v = saved.getProperty("bloco." + b.name, "").split(",");
 			if (v.length != 5) continue;
@@ -146,6 +166,8 @@ public class ForjaClientClient implements ClientModInitializer {
 	static void save() {
 		Properties saved = new Properties();
 		OPTIONS.forEach((name, on) -> saved.setProperty(name, on.toString()));
+		MAP_OPTIONS.forEach((name, on) -> saved.setProperty("mapa." + name, on.toString()));
+		saved.setProperty("mapa.zoom", Double.toString(miniZoom));
 		for (Block b : BLOCKS) {
 			saved.setProperty("bloco." + b.name, b.x + "," + b.y + "," + b.color + "," + b.size + "," + b.background);
 		}
@@ -187,7 +209,6 @@ public class ForjaClientClient implements ClientModInitializer {
 		text(g, INFO, info);
 
 		if (OPTIONS.get("Armadura")) armor(g);
-		if (OPTIONS.get("Waypoints")) text(g, POINTS, Waypoints.lines());
 
 		if (OPTIONS.get("Minimapa")) minimap(g);
 
@@ -256,21 +277,27 @@ public class ForjaClientClient implements ClientModInitializer {
 		int r = MAP_SIZE / 2;
 		disc(g, r, r + 4, 0xB0000000);
 		disc(g, r, r + 2, COLORS[MAP.color]);
-		disc(g, r, r, 0xFF101014);
 		double px = mc.player.getX();
 		double pz = mc.player.getZ();
-		MINIMAP.draw(g, 0, 0, MAP_SIZE, MAP_SIZE, px, pz, 1);
+		disc(g, r, r, 0xFF15151B);
+		MINIMAP.draw(g, 0, 0, MAP_SIZE, MAP_SIZE, px, pz, miniZoom);
+		Radar.draw(g, (wx, wz) -> {
+			double dx = (wx - px) * miniZoom;
+			double dz = (wz - pz) * miniZoom;
+			return Math.hypot(dx, dz) > r - 3 ? null : new int[] {r + (int) dx, r + (int) dz};
+		});
 		if (OPTIONS.get("Waypoints")) {
 			for (var p : Waypoints.points()) {
-				double dx = p.x() - px;
-				double dz = p.z() - pz;
+				if (!p.visible()) continue;
+				double dx = (p.x() - px) * miniZoom;
+				double dz = (p.z() - pz) * miniZoom;
 				double far = Math.max(1, Math.hypot(dx, dz) / (r - 4));
 				Waypoints.diamond(g, r + (int) (dx / far), r + (int) (dz / far), 3, p.color());
 			}
 		}
 		var look = mc.player.getLookAngle();
 		double len = Math.max(0.01, Math.hypot(look.x, look.z));
-		for (int i = 3; i <= 8; i++) {
+		for (int i = 4; i <= 8; i += 2) {
 			int x = r + (int) Math.round(look.x / len * i);
 			int z = r + (int) Math.round(look.z / len * i);
 			g.fill(x, z, x + 1, z + 1, 0xFFFFFFFF);
@@ -280,13 +307,18 @@ public class ForjaClientClient implements ClientModInitializer {
 		g.centeredText(mc.font, "S", r, MAP_SIZE - 5, 0xFFFFFFFF);
 		g.centeredText(mc.font, "O", 0, r - 4, 0xFFFFFFFF);
 		g.centeredText(mc.font, "L", MAP_SIZE, r - 4, 0xFFFFFFFF);
+		if (MAP_OPTIONS.get("Coordenadas")) {
+			g.centeredText(mc.font, mc.player.getBlockX() + " " + mc.player.getBlockY() + " " + mc.player.getBlockZ(),
+					r, MAP_SIZE + 7, 0xFFFFFFFF);
+		}
 		g.pose().popMatrix();
 	}
 
+	// círculo em faixas de 3 pixels: poucos desenhos
 	private static void disc(GuiGraphicsExtractor g, int center, int radius, int color) {
-		for (int dy = -radius; dy < radius; dy++) {
-			int half = (int) Math.sqrt(radius * radius - (dy + 0.5) * (dy + 0.5));
-			g.fill(center - half, center + dy, center + half, center + dy + 1, color);
+		for (int dy = -radius; dy < radius; dy += 3) {
+			int half = (int) Math.sqrt(Math.max(0, radius * radius - (dy + 1.5) * (dy + 1.5)));
+			g.fill(center - half, center + dy, center + half, center + Math.min(radius, dy + 3), color);
 		}
 	}
 

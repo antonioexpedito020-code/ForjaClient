@@ -34,8 +34,8 @@ public class ForjaTitleScreen extends Screen {
 		return false;
 	}
 
-	@Override
-	public void extractBackground(GuiGraphicsExtractor g) {
+	// fundo animado, usado também nas telas de mundos e servidores
+	static void background(GuiGraphicsExtractor g, int width, int height) {
 		double t = System.currentTimeMillis() / 1000.0;
 		g.fillGradient(0, 0, width, height, 0xFF0A0B1A, 0xFF4A1C0C);
 		for (int i = 0; i < 70; i++) {
@@ -45,9 +45,9 @@ public class ForjaTitleScreen extends Screen {
 			g.fill(x, y, x + 1, y + 1, alpha << 24 | 0xFFFFFF);
 		}
 		// três camadas de montanhas em blocos, andando em velocidades diferentes
-		mountains(g, t * 3, height * 0.62, 34, 0xFF2A1424);
-		mountains(g, t * 7 + 300, height * 0.74, 28, 0xFF1C0E18);
-		mountains(g, t * 13 + 700, height * 0.87, 20, 0xFF0E080D);
+		mountains(g, width, height, t * 3, height * 0.62, 34, 0xFF2A1424);
+		mountains(g, width, height, t * 7 + 300, height * 0.74, 28, 0xFF1C0E18);
+		mountains(g, width, height, t * 13 + 700, height * 0.87, 20, 0xFF0E080D);
 		g.fillGradient(0, height * 2 / 3, width, height, 0x00FF5A00, 0x70FF5A00);
 		for (int i = 0; i < 70; i++) {
 			int y = height - (int) ((t * (14 + (i * 7) % 23) + i * 53) % (height + 10));
@@ -56,6 +56,12 @@ public class ForjaTitleScreen extends Screen {
 			int alpha = Math.clamp(y * 255 / Math.max(1, height), 0, 255);
 			g.fill(x, y, x + size, y + size, alpha << 24 | (i % 2 == 0 ? 0xFF7A18 : 0xFFC040));
 		}
+	}
+
+	@Override
+	public void extractBackground(GuiGraphicsExtractor g) {
+		double t = System.currentTimeMillis() / 1000.0;
+		background(g, width, height);
 		// logo grande com sombra
 		g.pose().pushMatrix();
 		g.pose().translate(width / 2f, height / 2f - 86 + (float) Math.sin(t * 1.5) * 2);
@@ -69,7 +75,7 @@ public class ForjaTitleScreen extends Screen {
 		g.text(font, "ForjaClient " + version, 4, height - 12, 0xFFAAAAAA);
 	}
 
-	private void mountains(GuiGraphicsExtractor g, double offset, double base, int size, int color) {
+	private static void mountains(GuiGraphicsExtractor g, int width, int height, double offset, double base, int size, int color) {
 		int shift = (int) offset % 8;
 		for (int x = -shift; x < width; x += 8) {
 			double wx = (x + (int) offset) / 60.0;

@@ -4,6 +4,14 @@ import com.example.ForjaClient;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.level.saveddata.maps.MapId;
+import net.minecraft.world.level.saveddata.maps.MapItemSavedData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.levelgen.Heightmap;
 
@@ -16,6 +24,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -23,11 +32,13 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
 final class Waypoints {
-	record Point(String key, String name, int x, int y, int z, boolean death) {
+	record Point(String key, String name, int x, int y, int z, boolean death, int colorIndex, boolean visible) {
 		int color() {
-			return death ? 0xFFFF4040 : 0xFF30E0FF;
+			return PALETTE[colorIndex];
 		}
 	}
+
+	static final int[] PALETTE = {0xFF30E0FF, 0xFFFF4040, 0xFF55FF55, 0xFFFFD230, 0xFFFF70FF, 0xFFFF9020, 0xFFFFFFFF};
 
 	private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("forjaclient-waypoints.properties");
 	private static final Properties DATA = new Properties();
@@ -67,8 +78,11 @@ final class Waypoints {
 				if (!v[0].equals(dimension())) continue;
 				String name = k.substring(prefix.length());
 				boolean death = name.equals("morte");
-				list.add(new Point(k, death ? "Morte" : "Ponto " + name,
-						Integer.parseInt(v[1]), Integer.parseInt(v[2]), Integer.parseInt(v[3]), death));
+				// extras: cor;visível;nome
+				String[] e = DATA.getProperty("x:" + k, (death ? "1" : "0") + ";true;").split(";", 3);
+				String custom = e.length > 2 && !e[2].isBlank() ? e[2] : death ? "Morte" : "Ponto " + name;
+				list.add(new Point(k, custom, Integer.parseInt(v[1]), Integer.parseInt(v[2]), Integer.parseInt(v[3]),
+						death, Math.floorMod(Integer.parseInt(e[0]), PALETTE.length), Boolean.parseBoolean(e[1])));
 			}
 			cache = list;
 		}
@@ -95,13 +109,21 @@ final class Waypoints {
 		save();
 	}
 
+	static void edit(Point point, String name, int color, boolean visible) {
+		String typed = name.equals(point.name()) ? DATA.getProperty("x:" + point.key(), ";;").split(";", 3)[2] : name;
+		DATA.setProperty("x:" + point.key(), color + ";" + visible + ";" + typed);
+		save();
+	}
+
 	static void remove(Point point) {
 		DATA.remove(point.key());
+		DATA.remove("x:" + point.key());
 		save();
 	}
 
 	static void clear() {
-		DATA.stringPropertyNames().stream().filter(k -> k.startsWith(world() + "|")).forEach(DATA::remove);
+		DATA.stringPropertyNames().stream().filter(k -> k.startsWith(world() + "|") || k.startsWith("x:" + world() + "|"))
+				.forEach(DATA::remove);
 		save();
 	}
 
@@ -111,16 +133,6 @@ final class Waypoints {
 		boolean dead = p.isDeadOrDying();
 		if (dead && !wasDead) put(world() + "|morte", p.getBlockX(), p.getBlockY(), p.getBlockZ());
 		wasDead = dead;
-	}
-
-	static List<String> lines() {
-		var p = Minecraft.getInstance().player;
-		List<String> lines = new ArrayList<>();
-		for (Point w : points()) {
-			long dist = Math.round(Math.hypot(w.x() - p.getX(), w.z() - p.getZ()));
-			lines.add(w.name() + ": " + w.x() + " " + w.y() + " " + w.z() + " (" + dist + "m)");
-		}
-		return lines;
 	}
 
 	// marcador no próprio mundo, na posição do waypoint (só em primeira pessoa)
@@ -134,6 +146,7 @@ final class Waypoints {
 		double ux = -rz * f.y, uy = rz * f.x - rx * f.z, uz = rx * f.y;
 		double half = Math.tan(Math.toRadians(mc.options.fov().get()) / 2);
 		for (Point w : points()) {
+			if (!w.visible()) continue;
 			double dx = w.x() + 0.5 - eye.x, dy = w.y() + 1 - eye.y, dz = w.z() + 0.5 - eye.z;
 			double depth = dx * f.x + dy * f.y + dz * f.z;
 			if (depth < 0.5) continue;
@@ -170,7 +183,7 @@ final class Waypoints {
 
 // terreno explorado, guardado por chunk e salvo em disco (como um mapa do mundo)
 final class MapData {
-	private static final Map<Long, int[]> CHUNKS = new HashMap<>();
+	private static final Map<Long, byte[]> CHUNKS = new HashMap<>();
 	private static String current;
 	private static int step, ticks;
 	private static boolean changed;
@@ -179,12 +192,12 @@ final class MapData {
 		return (long) cx << 32 | (cz & 0xFFFFFFFFL);
 	}
 
-	static int[] chunk(int cx, int cz) {
+	static byte[] chunk(int cx, int cz) {
 		return CHUNKS.get(key(cx, cz));
 	}
 
 	private static Path file(String id) {
-		return FabricLoader.getInstance().getConfigDir().resolve("forjaclient-maps").resolve(Integer.toHexString(id.hashCode()) + ".bin");
+		return FabricLoader.getInstance().getConfigDir().resolve("forjaclient-maps").resolve(Integer.toHexString(id.hashCode()) + ".map2");
 	}
 
 	static void tick(Minecraft mc) {
@@ -204,15 +217,15 @@ final class MapData {
 		// poucos chunks por tick para não travar
 		var pos = new BlockPos.MutableBlockPos();
 		int px = mc.player.getBlockX() >> 4, pz = mc.player.getBlockZ() >> 4;
-		for (int n = 0; n < 3; n++) {
+		for (int n = 0; n < (ticks % 2 == 0 ? 1 : 0); n++) {
 			step = (step + 1) % 289;
 			int cx = px + step % 17 - 8, cz = pz + step / 17 - 8;
-			if (n == 0 && step % 4 == 0) {
+			if (step % 8 == 0) {
 				cx = px;
 				cz = pz;
 			}
 			if (!mc.level.hasChunk(cx, cz)) continue;
-			int[] colors = new int[256];
+			byte[] colors = new byte[256];
 			for (int z = 0; z < 16; z++) {
 				for (int x = 0; x < 16; x++) colors[z * 16 + x] = color(mc, pos, cx * 16 + x, cz * 16 + z);
 			}
@@ -222,32 +235,31 @@ final class MapData {
 		if (++ticks % 2400 == 0) save();
 	}
 
-	private static int color(Minecraft mc, BlockPos.MutableBlockPos pos, int x, int z) {
+	// cor no formato dos mapas do jogo, com sombra pelo relevo
+	private static byte color(Minecraft mc, BlockPos.MutableBlockPos pos, int x, int z) {
 		boolean ceiling = mc.level.dimensionType().hasCeiling();
 		int y = ceiling ? mc.player.getBlockY() + 1 : mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 1;
 		pos.set(x, y, z);
 		int bottom = y - 24;
 		while (y > bottom && mc.level.getBlockState(pos).isAir()) pos.setY(--y);
-		int color = mc.level.getBlockState(pos).getMapColor(mc.level, pos).col;
-		if (color == 0) return 0xFF101010;
-		int shade = 220;
+		MapColor color = mc.level.getBlockState(pos).getMapColor(mc.level, pos);
+		MapColor.Brightness shade = MapColor.Brightness.NORMAL;
 		if (!ceiling && (z & 15) != 0) {
 			int diff = mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z)
 					- mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z - 1);
-			shade = diff > 0 ? 255 : diff < 0 ? 175 : 220;
+			if (diff != 0) shade = diff > 0 ? MapColor.Brightness.HIGH : MapColor.Brightness.LOW;
 		}
-		return 0xFF000000 | ((color >> 16 & 255) * shade / 255) << 16
-				| ((color >> 8 & 255) * shade / 255) << 8 | (color & 255) * shade / 255;
+		return color.getPackedId(shade);
 	}
 
-	private static void load() {
+	private static synchronized void load() {
 		Path path = file(current);
 		if (!Files.exists(path)) return;
 		try (var in = new DataInputStream(new GZIPInputStream(Files.newInputStream(path)))) {
 			for (int count = in.readInt(); count > 0; count--) {
 				long key = in.readLong();
-				int[] colors = new int[256];
-				for (int i = 0; i < 256; i++) colors[i] = in.readInt();
+				byte[] colors = new byte[256];
+				in.readFully(colors);
 				CHUNKS.put(key, colors);
 			}
 		} catch (IOException e) {
@@ -258,14 +270,20 @@ final class MapData {
 	static void save() {
 		if (current == null || !changed) return;
 		changed = false;
+		Path path = file(current);
+		Map<Long, byte[]> copy = new HashMap<>(CHUNKS);
+		Thread thread = new Thread(() -> write(path, copy), "forjaclient-mapa");
+		thread.start();
+	}
+
+	private static synchronized void write(Path path, Map<Long, byte[]> chunks) {
 		try {
-			Path path = file(current);
 			Files.createDirectories(path.getParent());
 			try (var out = new DataOutputStream(new GZIPOutputStream(Files.newOutputStream(path)))) {
-				out.writeInt(CHUNKS.size());
-				for (var entry : CHUNKS.entrySet()) {
+				out.writeInt(chunks.size());
+				for (var entry : chunks.entrySet()) {
 					out.writeLong(entry.getKey());
-					for (int color : entry.getValue()) out.writeInt(color);
+					out.write(entry.getValue());
 				}
 			}
 		} catch (IOException e) {
@@ -274,80 +292,140 @@ final class MapData {
 	}
 }
 
-// o mapa é montado em retângulos, juntando pontos da mesma cor, e refeito só quando algo muda
+// o mapa usa as texturas dos mapas do próprio jogo: cada bloco de 128x128 é um único desenho
 final class MapView {
-	private record Rect(int x1, int y1, int x2, int y2, int color) {}
+	private static final class Tile {
+		MapId id;
+		MapItemSavedData data;
+		long time;
+	}
 
+	private final int firstId;
 	private final boolean round;
-	private final int cell;
-	private final List<Rect> rects = new ArrayList<>();
-	private String last;
-	private long time;
+	private final Map<String, Tile> tiles = new LinkedHashMap<>(16, 0.75f, true);
+	private int used;
 
-	MapView(boolean round, int cell) {
+	MapView(boolean round, int firstId) {
 		this.round = round;
-		this.cell = cell;
+		this.firstId = firstId;
 	}
 
-	void draw(GuiGraphicsExtractor g, int x, int y, int w, int h, double centerX, double centerZ, double pixelsPerBlock) {
-		String state = Math.floor(centerX * pixelsPerBlock / cell) + " " + Math.floor(centerZ * pixelsPerBlock / cell)
-				+ " " + pixelsPerBlock + " " + w + " " + h;
-		if (!state.equals(last) || System.currentTimeMillis() - time > 1000) {
-			last = state;
-			time = System.currentTimeMillis();
-			update(w, h, centerX, centerZ, pixelsPerBlock);
+	void draw(GuiGraphicsExtractor g, int x, int y, int w, int h, double centerX, double centerZ, double ppb) {
+		int step = Math.max(1, (int) Math.round(1 / ppb)); // blocos por ponto da textura
+		float scale = (float) (ppb * step);
+		int span = 128 * step;
+		if (round) {
+			int bx = (int) Math.floor(centerX), bz = (int) Math.floor(centerZ);
+			Tile tile = tile("centro");
+			if (System.currentTimeMillis() - tile.time > 250) update(tile, bx - span / 2, bz - span / 2, step, w / 2.0 / scale);
+			blit(g, tile, x + w / 2f - 64 * scale, y + h / 2f - 64 * scale, scale);
+			return;
 		}
-		for (Rect r : rects) g.fill(x + r.x1(), y + r.y1(), x + r.x2(), y + r.y2(), r.color());
-	}
-
-	private void update(int width, int height, double centerX, double centerZ, double ppb) {
-		rects.clear();
-		// faixas da linha anterior, para juntar também na vertical
-		Map<Long, Rect> open = new HashMap<>();
-		double radius = width / 2.0;
-		for (int py = 0; py < height; py += cell) {
-			int bz = (int) Math.floor(centerZ + (py + cell / 2.0 - height / 2.0) / ppb);
-			int from = 0, to = width;
-			if (round) {
-				double dy = py + cell / 2.0 - radius;
-				int half = (int) Math.sqrt(Math.max(0, radius * radius - dy * dy));
-				from = (int) radius - half;
-				to = (int) radius + half;
-			}
-			Map<Long, Rect> next = new HashMap<>();
-			int start = from;
-			int color = 0;
-			for (int px = from; px < to; px += cell) {
-				int here = color((int) Math.floor(centerX + (px + cell / 2.0 - width / 2.0) / ppb), bz);
-				if (px != from && here != color) {
-					merge(open, next, start, px, py, Math.min(height, py + cell), color);
-					start = px;
+		g.fill(x, y, x + w, y + h, 0xFF15151B);
+		int fromX = (int) Math.floor((centerX - w / 2.0 / ppb) / span), toX = (int) Math.floor((centerX + w / 2.0 / ppb) / span);
+		int fromZ = (int) Math.floor((centerZ - h / 2.0 / ppb) / span), toZ = (int) Math.floor((centerZ + h / 2.0 / ppb) / span);
+		int refresh = 2; // só alguns blocos antigos são refeitos por quadro
+		for (int tz = fromZ; tz <= toZ; tz++) {
+			for (int tx = fromX; tx <= toX; tx++) {
+				Tile tile = tile(step + ":" + tx + ":" + tz);
+				if (tile.time == 0 || (refresh > 0 && System.currentTimeMillis() - tile.time > 1500)) {
+					if (tile.time != 0) refresh--;
+					update(tile, tx * span, tz * span, step, 0);
 				}
-				color = here;
+				blit(g, tile, (float) (x + w / 2.0 + (tx * span - centerX) * ppb),
+						(float) (y + h / 2.0 + (tz * span - centerZ) * ppb), scale);
 			}
-			if (to > from) merge(open, next, start, to, py, Math.min(height, py + cell), color);
-			rects.addAll(open.values());
-			open = next;
 		}
-		rects.addAll(open.values());
 	}
 
-	private static void merge(Map<Long, Rect> open, Map<Long, Rect> next, int x1, int x2, int y1, int y2, int color) {
-		long key = (long) x1 << 32 | x2;
-		Rect above = open.get(key);
-		if (above != null && above.color() == color) {
-			open.remove(key);
-			next.put(key, new Rect(x1, above.y1(), x2, y2, color));
+	private Tile tile(String key) {
+		Tile tile = tiles.get(key);
+		if (tile != null) return tile;
+		if (used < 96) {
+			tile = new Tile();
+			tile.id = new MapId(firstId - used++);
+			tile.data = MapItemSavedData.createForClient((byte) 0, false, Minecraft.getInstance().level.dimension());
 		} else {
-			next.put(key, new Rect(x1, y1, x2, y2, color));
+			var oldest = tiles.entrySet().iterator();
+			tile = oldest.next().getValue();
+			oldest.remove();
 		}
+		tile.time = 0;
+		tiles.put(key, tile);
+		return tile;
 	}
 
-	private static int color(int bx, int bz) {
-		int[] chunk = MapData.chunk(bx >> 4, bz >> 4);
-		if (chunk != null) return chunk[(bz & 15) * 16 + (bx & 15)];
-		// o que ainda não foi explorado fica com um xadrez escuro
-		return ((bx >> 4) + (bz >> 4) & 1) == 0 ? 0xFF14141A : 0xFF18181F;
+	private void update(Tile tile, int startX, int startZ, int step, double radius) {
+		byte[] chunk = null;
+		int lastX = Integer.MIN_VALUE, lastZ = Integer.MIN_VALUE;
+		for (int py = 0; py < 128; py++) {
+			int bz = startZ + py * step;
+			for (int px = 0; px < 128; px++) {
+				byte color = 0;
+				if (radius == 0 || (px - 63.5) * (px - 63.5) + (py - 63.5) * (py - 63.5) <= radius * radius) {
+					int bx = startX + px * step;
+					if (bx >> 4 != lastX || bz >> 4 != lastZ) {
+						lastX = bx >> 4;
+						lastZ = bz >> 4;
+						chunk = MapData.chunk(lastX, lastZ);
+					}
+					if (chunk != null) color = chunk[(bz & 15) * 16 + (bx & 15)];
+				}
+				tile.data.colors[py * 128 + px] = color;
+			}
+		}
+		tile.time = System.currentTimeMillis();
+		Minecraft.getInstance().getMapTextureManager().update(tile.id, tile.data);
+	}
+
+	private void blit(GuiGraphicsExtractor g, Tile tile, float x, float y, float scale) {
+		var texture = Minecraft.getInstance().getMapTextureManager().prepareMapTexture(tile.id, tile.data);
+		g.pose().pushMatrix();
+		g.pose().translate(x, y);
+		g.pose().scale(scale);
+		g.blit(GuiPipeline.TEXTURED, texture, 0, 0, 0f, 0f, 128, 128, 128, 128);
+		g.pose().popMatrix();
+	}
+}
+
+// pontos de jogadores, monstros, animais e itens no mapa
+final class Radar {
+	interface Projection {
+		int[] at(double worldX, double worldZ); // null = fora do mapa
+	}
+
+	static void draw(GuiGraphicsExtractor g, Projection map) {
+		Minecraft mc = Minecraft.getInstance();
+		for (var entity : mc.level.entitiesForRendering()) {
+			if (entity == mc.player || entity.isInvisible()) continue;
+			boolean person = entity instanceof Player;
+			String option;
+			int color;
+			if (person) {
+				option = "Jogadores";
+				color = 0xFFFFFFFF;
+			} else if (entity instanceof Enemy) {
+				option = "Monstros";
+				color = 0xFFFF3030;
+			} else if (entity instanceof Mob) {
+				option = "Animais";
+				color = 0xFF50E050;
+			} else if (entity instanceof ItemEntity) {
+				option = "Itens";
+				color = 0xFFFFD230;
+			} else {
+				continue;
+			}
+			if (!ForjaClientClient.MAP_OPTIONS.get(option)) continue;
+			int[] p = map.at(entity.getX(), entity.getZ());
+			if (p == null) continue;
+			int r = person ? 2 : 1;
+			g.fill(p[0] - r - 1, p[1] - r - 1, p[0] + r + 1, p[1] + r + 1, 0xFF000000);
+			g.fill(p[0] - r, p[1] - r, p[0] + r, p[1] + r, color);
+			if (person && ForjaClientClient.MAP_OPTIONS.get("Nomes")) {
+				g.centeredText(mc.font, entity.getName().getString(), p[0], p[1] + 4, 0xFFFFFFFF);
+			}
+		}
 	}
 }
 
