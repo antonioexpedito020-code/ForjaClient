@@ -8,38 +8,117 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
 public class MenuScreen extends Screen {
+	private static final String[] TABS = {"HUD", "Mapa", "Visual"};
+	private static int tab;
+	private int slot;
+
 	public MenuScreen() {
 		super(Component.literal("ForjaClient"));
 	}
 
 	@Override
 	protected void init() {
-		int i = 0;
-		int y = Math.max(4, height / 2 - 90);
-		for (String name : ForjaClientClient.OPTIONS.keySet()) {
-			add(i % 2, y + i / 2 * 22, label(name), btn -> {
-				ForjaClientClient.OPTIONS.put(name, !ForjaClientClient.OPTIONS.get(name));
-				ForjaClientClient.save();
-				btn.setMessage(label(name));
-			});
-			i++;
+		for (int i = 0; i < TABS.length; i++) {
+			int index = i;
+			addRenderableWidget(new ForjaTitleScreen.ForjaButton(width / 2 - 152 + i * 77, 34, 74, 19,
+					Component.literal(TABS[i]), btn -> {
+						tab = index;
+						rebuildWidgets();
+					}));
 		}
-		y += (i + 1) / 2 * 22 + 8;
-		add(0, y, Component.literal("Ajustar HUD"), btn -> minecraft.gui.setScreen(new Adjust(this)));
-		add(1, y, Component.literal("Apagar waypoints"), btn -> Waypoints.clear());
-		add(0, y + 22, Component.literal("Fechar"), btn -> onClose());
-		add(1, y + 22, Component.literal("Opções do mapa"), btn -> minecraft.gui.setScreen(new MapSettings(this)));
+		addRenderableWidget(new ForjaTitleScreen.ForjaButton(width / 2 + 79, 34, 74, 19, Component.literal("Waypoints"),
+				btn -> minecraft.gui.setScreen(new Manager(this))));
+		slot = 0;
+		if (tab == 0) {
+			for (String name : ForjaClientClient.OPTIONS.keySet()) {
+				if (!name.equals("Minimapa") && !name.equals("Menu Forja")) toggle(ForjaClientClient.OPTIONS, name);
+			}
+			item("Ajustar HUD", () -> minecraft.gui.setScreen(new Adjust(this)));
+		} else if (tab == 1) {
+			toggle(ForjaClientClient.OPTIONS, "Minimapa");
+			for (String name : ForjaClientClient.MAP_OPTIONS.keySet()) toggle(ForjaClientClient.MAP_OPTIONS, name);
+			item("Zoom: " + ForjaClientClient.miniZoom + "x", () -> ForjaClientClient.miniZoom =
+					ForjaClientClient.miniZoom >= 2 ? 0.5 : ForjaClientClient.miniZoom * 2);
+		} else {
+			toggle(ForjaClientClient.OPTIONS, "Menu Forja");
+			item("Tema: " + ForjaClientClient.THEME_NAMES[ForjaClientClient.themeIndex], () ->
+					ForjaClientClient.themeIndex = (ForjaClientClient.themeIndex + 1) % ForjaClientClient.THEMES.length);
+		}
+		addRenderableWidget(new ForjaTitleScreen.ForjaButton(width / 2 - 75, height - 26, 150, 19,
+				Component.literal("Fechar"), btn -> onClose()));
 	}
 
-	private void add(int column, int y, Component text, Button.OnPress press) {
-		addRenderableWidget(new ForjaTitleScreen.ForjaButton(width / 2 - 152 + column * 154, y, 150, 19, text, press));
+	private void toggle(java.util.Map<String, Boolean> options, String name) {
+		item(name + ": " + (options.get(name) ? "ligado" : "desligado"), () -> options.put(name, !options.get(name)));
 	}
 
-	private static Component label(String name) {
-		return Component.literal(name + ": " + (ForjaClientClient.OPTIONS.get(name) ? "ligado" : "desligado"));
+	private void item(String text, Runnable action) {
+		addRenderableWidget(new ForjaTitleScreen.ForjaButton(width / 2 - 152 + slot % 2 * 154, 62 + slot / 2 * 22, 150, 19,
+				Component.literal(text), btn -> {
+					action.run();
+					ForjaClientClient.save();
+					if (minecraft.gui.screen() == this) rebuildWidgets();
+				}));
+		slot++;
 	}
 
-	// editor do HUD: arraste os blocos com o mouse, a rodinha muda o tamanho
+	@Override
+	public void extractBackground(GuiGraphicsExtractor g) {
+		g.fill(0, 0, width, height, 0x90000000);
+		g.fill(width / 2 - 162, 12, width / 2 + 163, height - 4, 0xE0121014);
+		g.fill(width / 2 - 162, 12, width / 2 + 163, 14, ForjaClientClient.theme());
+		g.fill(width / 2 - 152 + tab * 77, 55, width / 2 - 78 + tab * 77, 57, ForjaClientClient.theme());
+		g.centeredText(font, "FORJA CLIENT", width / 2, 21, ForjaClientClient.theme());
+	}
+
+	static final class NewWaypoint extends Screen {
+		private final Screen parent;
+		private final int x, y, z;
+		private EditBox name;
+		private String typed = "";
+		private int color;
+
+		NewWaypoint(Screen parent, int x, int y, int z) {
+			super(Component.literal("Novo waypoint"));
+			this.parent = parent;
+			this.x = x;
+			this.y = y;
+			this.z = z;
+		}
+
+		@Override
+		protected void init() {
+			int left = width / 2 - 90;
+			int top = height / 2 - 30;
+			name = new EditBox(font, left, top, 180, 19, Component.literal("Nome"));
+			name.setMaxLength(24);
+			name.setValue(typed);
+			addRenderableWidget(name);
+			setInitialFocus(name);
+			addRenderableWidget(new ForjaTitleScreen.ForjaButton(left, top + 24, 180, 19, Component.literal("Mudar cor"),
+					btn -> color = (color + 1) % Waypoints.PALETTE.length));
+			addRenderableWidget(new ForjaTitleScreen.ForjaButton(left, top + 48, 88, 19, Component.literal("Criar"), btn -> {
+				typed = name.getValue();
+				Waypoints.create(typed, color, x, y, z);
+				onClose();
+			}));
+			addRenderableWidget(new ForjaTitleScreen.ForjaButton(left + 92, top + 48, 88, 19, Component.literal("Cancelar"),
+					btn -> onClose()));
+		}
+
+		@Override
+		public void onClose() {
+			minecraft.gui.setScreen(parent);
+		}
+
+		@Override
+		public void extractBackground(GuiGraphicsExtractor g) {
+			g.fill(0, 0, width, height, 0xB0000000);
+			g.centeredText(font, "NOVO WAYPOINT  " + x + " " + y + " " + z, width / 2, height / 2 - 46, ForjaClientClient.theme());
+			g.fill(width / 2 + 96, height / 2 - 6, width / 2 + 112, height / 2 + 13, Waypoints.PALETTE[color]);
+		}
+	}
+
 	static final class Adjust extends Screen {
 		private final Screen parent;
 		private ForjaClientClient.Block selected = ForjaClientClient.INFO;
@@ -131,7 +210,7 @@ public class MenuScreen extends Screen {
 		public void extractBackground(GuiGraphicsExtractor g) {
 			g.fill(0, 0, width, height, 0x60000000);
 			for (var b : ForjaClientClient.BLOCKS) {
-				int color = b == selected ? 0xFFFFAA00 : 0x80FFFFFF;
+				int color = b == selected ? ForjaClientClient.theme() : 0x80FFFFFF;
 				int x1 = b.x - 3;
 				int y1 = b.y - 3;
 				int x2 = b.x + b.w * b.size / 100 + 3;
@@ -199,8 +278,8 @@ public class MenuScreen extends Screen {
 				var p = under(event.x(), event.y());
 				if (p != null) Waypoints.remove(p);
 			} else if (event.button() == 0 && doubleClick) {
-				Waypoints.addAt((int) Math.floor(centerX + (event.x() - width / 2.0) / zoom),
-						(int) Math.floor(centerZ + (event.y() - height / 2.0) / zoom));
+				minecraft.gui.setScreen(new NewWaypoint(this, (int) Math.floor(centerX + (event.x() - width / 2.0) / zoom),
+						minecraft.player.getBlockY(), (int) Math.floor(centerZ + (event.y() - height / 2.0) / zoom)));
 			}
 			return true;
 		}
@@ -272,7 +351,7 @@ public class MenuScreen extends Screen {
 			g.fill(0, 0, width, 16, 0xC0101014);
 			g.fill(0, height - 16, width, height, 0xC0101014);
 			g.centeredText(font, "X: " + (int) Math.floor(centerX + (mouseX - width / 2.0) / zoom)
-					+ "  Z: " + (int) Math.floor(centerZ + (mouseY - height / 2.0) / zoom), width / 2, 4, 0xFFFFAA00);
+					+ "  Z: " + (int) Math.floor(centerZ + (mouseY - height / 2.0) / zoom), width / 2, 4, ForjaClientClient.theme());
 			g.centeredText(font, "Arraste: mover | Rodinha: zoom | Dois cliques: marcar | Direito no ponto: apagar",
 					width / 2, height - 12, 0xFFCCCCCC);
 		}
@@ -320,7 +399,8 @@ public class MenuScreen extends Screen {
 			}
 			button(x, height - 24, 70, "Anterior", () -> page = Math.max(0, page - 1));
 			button(x + 74, height - 24, 70, "Próxima", () -> page++);
-			button(x + 148, height - 24, 90, "Marcar aqui", Waypoints::add);
+			button(x + 148, height - 24, 90, "Marcar aqui", () -> minecraft.gui.setScreen(new NewWaypoint(this,
+					minecraft.player.getBlockX(), minecraft.player.getBlockY(), minecraft.player.getBlockZ())));
 			addRenderableWidget(new ForjaTitleScreen.ForjaButton(x + 242, height - 24, 78, 19, Component.literal("Voltar"),
 					btn -> onClose()));
 		}
@@ -328,7 +408,7 @@ public class MenuScreen extends Screen {
 		private void button(int x, int y, int w, String text, Runnable action) {
 			addRenderableWidget(new ForjaTitleScreen.ForjaButton(x, y, w, 19, Component.literal(text), btn -> {
 				action.run();
-				rebuildWidgets();
+				if (minecraft.gui.screen() == this) rebuildWidgets();
 			}));
 		}
 
@@ -341,7 +421,7 @@ public class MenuScreen extends Screen {
 		public void extractBackground(GuiGraphicsExtractor g) {
 			g.fill(0, 0, width, height, 0xE0101014);
 			var points = list;
-			g.centeredText(font, "WAYPOINTS (" + points.size() + ")", width / 2, 10, 0xFFFFAA00);
+			g.centeredText(font, "WAYPOINTS (" + points.size() + ")", width / 2, 10, ForjaClientClient.theme());
 			for (int i = page * ROWS; i < Math.min(points.size(), (page + 1) * ROWS); i++) {
 				var p = points.get(i);
 				int y = 28 + (i - page * ROWS) * 22;
@@ -389,7 +469,7 @@ public class MenuScreen extends Screen {
 		@Override
 		public void extractBackground(GuiGraphicsExtractor g) {
 			g.fill(0, 0, width, height, 0xE0101014);
-			g.centeredText(font, "O QUE APARECE NO MAPA", width / 2, height / 2 - 96, 0xFFFFAA00);
+			g.centeredText(font, "O QUE APARECE NO MAPA", width / 2, height / 2 - 96, ForjaClientClient.theme());
 		}
 	}
 }

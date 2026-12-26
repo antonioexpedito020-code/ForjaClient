@@ -16,6 +16,9 @@ import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.Screens;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.StringWidget;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 
@@ -33,6 +36,13 @@ public class ForjaClientClient implements ClientModInitializer {
 	static final Map<String, Boolean> OPTIONS = new LinkedHashMap<>();
 	static final Map<String, Boolean> MAP_OPTIONS = new LinkedHashMap<>();
 	static double miniZoom = 1;
+	static final int[] THEMES = {0xFFFFAA00, 0xFF3FA9FF, 0xFF4ADE6A, 0xFFB56CFF, 0xFFFF4D5E};
+	static final String[] THEME_NAMES = {"Forja", "Gelo", "Esmeralda", "Ametista", "Rubi"};
+	static int themeIndex;
+
+	static int theme() {
+		return THEMES[themeIndex];
+	}
 	private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("forjaclient.properties");
 	private static final ArrayDeque<Long> LEFT = new ArrayDeque<>();
 	private static final ArrayDeque<Long> RIGHT = new ArrayDeque<>();
@@ -40,7 +50,7 @@ public class ForjaClientClient implements ClientModInitializer {
 	private static boolean rightWas;
 	private static Integer normalFov;
 
-	static final int[] COLORS = {0xFFFFFFFF, 0xFFFFAA00, 0xFF55FF55, 0xFF55FFFF, 0xFFFF5555, 0xFFFF55FF, 0xFFFFFF55};
+	static final int[] COLORS = {0xFFFFFFFF, theme(), 0xFF55FF55, 0xFF55FFFF, 0xFFFF5555, 0xFFFF55FF, 0xFFFFFF55};
 	static final String[] COLOR_NAMES = {"Branco", "Laranja", "Verde", "Ciano", "Vermelho", "Rosa", "Amarelo"};
 
 	// cada bloco do HUD tem posição, cor, tamanho (%) e fundo próprios
@@ -79,8 +89,8 @@ public class ForjaClientClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		for (String name : new String[] {"FPS", "Coordenadas", "Direção", "Ping", "Teclas", "Armadura", "Sprint automático", "Waypoints", "Minimapa", "Efeitos", "Menu Forja"}) OPTIONS.put(name, true);
-		for (String name : new String[] {"Jogadores", "Nomes", "Monstros", "Animais", "Itens", "Coordenadas", "Girar"}) {
-			MAP_OPTIONS.put(name, !name.equals("Itens") && !name.equals("Girar"));
+		for (String name : new String[] {"Jogadores", "Nomes", "Monstros", "Animais", "Itens", "Coordenadas", "Girar", "Caverna"}) {
+			MAP_OPTIONS.put(name, !name.equals("Itens") && !name.equals("Girar") && !name.equals("Caverna"));
 		}
 		load();
 
@@ -108,8 +118,28 @@ public class ForjaClientClient implements ClientModInitializer {
 				ScreenEvents.afterBackground(screen).register((s, g) -> {
 					g.fillGradient(0, 0, s.width, s.height, 0x400A0B1A, 0xB04A1C0C);
 					g.fill(0, s.height - 18, s.width, s.height, 0xC0101014);
-					g.fill(0, s.height - 19, s.width, s.height - 18, 0xFFFFAA00);
-					g.centeredText(client.font, "FORJA CLIENT", s.width / 2, s.height - 13, 0xFFFFAA00);
+					g.fill(0, s.height - 19, s.width, s.height - 18, theme());
+					g.centeredText(client.font, "FORJA CLIENT", s.width / 2, s.height - 13, theme());
+				});
+			}
+		});
+
+		// pinta os botões do jogo por cima; o clique continua sendo o do botão original
+		ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
+			if (screen instanceof PauseScreen || screen instanceof SelectWorldScreen || screen instanceof JoinMultiplayerScreen) {
+				ScreenEvents.afterExtract(screen).register((s, g) -> {
+					for (var widget : Screens.getWidgets(s)) {
+						if (widget instanceof Button button && button.visible) {
+							if (button.getWidth() >= 60) skin(g, button);
+							else outline(g, button.getX(), button.getY(), button.getWidth(), button.getHeight(),
+									button.isHovered() ? 0xFFFFB02E : 0xFF8A5530);
+						} else if (s instanceof PauseScreen && widget instanceof StringWidget title) {
+							int x = title.getX(), y = title.getY(), tw = title.getWidth(), th = title.getHeight();
+							g.fill(x - 10, y - 4, x + tw + 10, y + th + 4, 0xF0181216);
+							outline(g, x - 10, y - 4, tw + 20, th + 8, theme());
+							g.centeredText(client.font, title.getMessage().getString(), x + tw / 2, y + (th - 8) / 2, theme());
+						}
+					}
 				});
 			}
 		});
@@ -122,7 +152,8 @@ public class ForjaClientClient implements ClientModInitializer {
 				client.gui.setScreen(new ForjaTitleScreen());
 			}
 			while (waypoint.consumeClick()) {
-				if (client.player != null) Waypoints.add();
+				if (client.player != null) client.gui.setScreen(new MenuScreen.NewWaypoint(null,
+						client.player.getBlockX(), client.player.getBlockY(), client.player.getBlockZ()));
 			}
 			if (client.level != null) Waypoints.tick();
 			MapData.tick(client);
@@ -145,6 +176,26 @@ public class ForjaClientClient implements ClientModInitializer {
 		HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, ForjaClient.id("hud"), ForjaClientClient::draw);
 	}
 
+	private static void skin(GuiGraphicsExtractor g, Button button) {
+		int x = button.getX(), y = button.getY(), w = button.getWidth(), h = button.getHeight();
+		boolean over = button.active && (button.isHovered() || button.isFocused());
+		g.fill(x, y, x + w, y + h, over ? 0xFFFFB02E : 0xFF5C3A28);
+		g.fill(x + 1, y + 1, x + w - 1, y + h - 1, 0xFF181216);
+		g.fillGradient(x + 2, y + 2, x + w - 2, y + h - 2, over ? 0xC0C85000 : 0x30C85000, over ? 0x80702000 : 0x18702000);
+		g.fill(x, y, x + 3, y + h, theme());
+		var font = Minecraft.getInstance().font;
+		String text = button.getMessage().getString();
+		if (font.width(text) > w - 10) text = font.plainSubstrByWidth(text, w - 16) + "...";
+		g.centeredText(font, text, x + w / 2, y + (h - 8) / 2, !button.active ? 0xFF777777 : over ? 0xFFFFE08A : 0xFFFFFFFF);
+	}
+
+	private static void outline(GuiGraphicsExtractor g, int x, int y, int w, int h, int color) {
+		g.fill(x, y, x + w, y + 1, color);
+		g.fill(x, y + h - 1, x + w, y + h, color);
+		g.fill(x, y + 1, x + 1, y + h - 1, color);
+		g.fill(x + w - 1, y + 1, x + w, y + h - 1, color);
+	}
+
 	private static void load() {
 		if (!Files.exists(FILE)) return;
 		Properties saved = new Properties();
@@ -160,6 +211,11 @@ public class ForjaClientClient implements ClientModInitializer {
 			case "2.0" -> 2;
 			default -> 1;
 		};
+		try {
+			themeIndex = Math.floorMod(Integer.parseInt(saved.getProperty("tema", "0")), THEMES.length);
+		} catch (NumberFormatException e) {
+			themeIndex = 0;
+		}
 		for (Block b : BLOCKS) {
 			String[] v = saved.getProperty("bloco." + b.name, "").split(",");
 			if (v.length != 5) continue;
@@ -179,6 +235,7 @@ public class ForjaClientClient implements ClientModInitializer {
 		Properties saved = new Properties();
 		OPTIONS.forEach((name, on) -> saved.setProperty(name, on.toString()));
 		MAP_OPTIONS.forEach((name, on) -> saved.setProperty("mapa." + name, on.toString()));
+		saved.setProperty("tema", Integer.toString(themeIndex));
 		saved.setProperty("mapa.zoom", Double.toString(miniZoom));
 		for (Block b : BLOCKS) {
 			saved.setProperty("bloco." + b.name, b.x + "," + b.y + "," + b.color + "," + b.size + "," + b.background);
@@ -361,7 +418,7 @@ public class ForjaClientClient implements ClientModInitializer {
 
 	private static void begin(GuiGraphicsExtractor g, Block b) {
 		g.pose().pushMatrix();
-		g.pose().translate((float) b.x, (float) b.y);
+		g.pose().translate((float) Math.max(6, b.x), (float) Math.max(6, b.y)); // margem das bordas
 		g.pose().scale(b.size / 100f);
 	}
 
@@ -386,7 +443,12 @@ public class ForjaClientClient implements ClientModInitializer {
 
 	private static void key(GuiGraphicsExtractor g, String label, int x, int y, int width, boolean down) {
 		int color = COLORS[KEYS.color];
-		g.fill(x, y, x + width, y + 20, down ? color : 0x80000000);
+		int back = down ? color : 0x90101014;
+		g.fill(x + 2, y, x + width - 2, y + 1, back);
+		g.fill(x + 1, y + 1, x + width - 1, y + 2, back);
+		g.fill(x, y + 2, x + width, y + 18, back);
+		g.fill(x + 1, y + 18, x + width - 1, y + 19, back);
+		g.fill(x + 2, y + 19, x + width - 2, y + 20, back);
 		g.centeredText(Minecraft.getInstance().font, label, x + width / 2, y + 6, down ? 0xFF000000 : color);
 	}
 }

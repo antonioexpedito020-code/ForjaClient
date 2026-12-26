@@ -100,6 +100,12 @@ final class Waypoints {
 		put(nextKey(), p.getBlockX(), p.getBlockY(), p.getBlockZ());
 	}
 
+	static void create(String name, int color, int x, int y, int z) {
+		String key = nextKey();
+		DATA.setProperty("x:" + key, color + ";true;" + name.trim());
+		put(key, x, y, z);
+	}
+
 	static void addAt(int x, int z) {
 		put(nextKey(), x, Minecraft.getInstance().player.getBlockY(), z);
 	}
@@ -213,7 +219,8 @@ final class MapData {
 			CHUNKS.clear();
 			return;
 		}
-		String id = Waypoints.world() + "|" + Waypoints.dimension();
+		String id = Waypoints.world() + "|" + Waypoints.dimension()
+				+ (ForjaClientClient.MAP_OPTIONS.get("Caverna") ? "|caverna" : "");
 		if (!id.equals(current)) {
 			save();
 			CHUNKS.clear();
@@ -223,7 +230,20 @@ final class MapData {
 		// poucos chunks por tick para não travar
 		var pos = new BlockPos.MutableBlockPos();
 		int px = mc.player.getBlockX() >> 4, pz = mc.player.getBlockZ() >> 4;
-		for (int n = 0; n < (ticks % 2 == 0 ? 1 : 0); n++) {
+		// primeiro preenche os buracos pretos, do mais perto para o mais longe
+		int filled = 0;
+		for (int ring = 0; ring <= 8 && filled < 2; ring++) {
+			for (int dz = -ring; dz <= ring && filled < 2; dz++) {
+				for (int dx = -ring; dx <= ring && filled < 2; dx++) {
+					if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) continue;
+					if (CHUNKS.containsKey(key(px + dx, pz + dz)) || !mc.level.hasChunk(px + dx, pz + dz)) continue;
+					scan(mc, pos, px + dx, pz + dz);
+					filled++;
+				}
+			}
+		}
+		// depois atualiza o que já existe, devagar
+		for (int n = 0; n < (filled == 0 && (ticks % 2 == 0 || ForjaClientClient.MAP_OPTIONS.get("Caverna")) ? 1 : 0); n++) {
 			step = (step + 1) % 289;
 			int cx = px + step % 17 - 8, cz = pz + step / 17 - 8;
 			if (step % 8 == 0) {
@@ -243,9 +263,12 @@ final class MapData {
 
 	// cor no formato dos mapas do jogo, com sombra pelo relevo
 	private static byte color(Minecraft mc, BlockPos.MutableBlockPos pos, int x, int z) {
-		boolean ceiling = mc.level.dimensionType().hasCeiling();
+		boolean cave = ForjaClientClient.MAP_OPTIONS.get("Caverna");
+		boolean ceiling = cave || mc.level.dimensionType().hasCeiling();
 		int y = ceiling ? mc.player.getBlockY() + 1 : mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 1;
 		pos.set(x, y, z);
+		// na caverna, o que está sólido na altura da cabeça é parede
+		if (cave && !mc.level.getBlockState(pos).isAir()) return MapColor.DEEPSLATE.getPackedId(MapColor.Brightness.LOWEST);
 		int bottom = y - 24;
 		while (y > bottom && mc.level.getBlockState(pos).isAir()) pos.setY(--y);
 		MapColor color = mc.level.getBlockState(pos).getMapColor(mc.level, pos);
@@ -256,6 +279,15 @@ final class MapData {
 			if (diff != 0) shade = diff > 0 ? MapColor.Brightness.HIGH : MapColor.Brightness.LOW;
 		}
 		return color.getPackedId(shade);
+	}
+
+	private static void scan(Minecraft mc, BlockPos.MutableBlockPos pos, int cx, int cz) {
+		byte[] colors = new byte[256];
+		for (int z = 0; z < 16; z++) {
+			for (int x = 0; x < 16; x++) colors[z * 16 + x] = color(mc, pos, cx * 16 + x, cz * 16 + z);
+		}
+		CHUNKS.put(key(cx, cz), colors);
+		changed = true;
 	}
 
 	private static synchronized void load() {
@@ -441,7 +473,7 @@ final class Radar {
 			} else {
 				icon = entity.getPickResult();
 			}
-			int half = person ? 6 : 5;
+			int half = person ? 8 : 7;
 			if (icon == null || icon.isEmpty()) {
 				g.fill(p[0] - 2, p[1] - 2, p[0] + 2, p[1] + 2, color);
 			} else {

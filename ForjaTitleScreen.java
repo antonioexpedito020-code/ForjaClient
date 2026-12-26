@@ -67,7 +67,7 @@ public class ForjaTitleScreen extends Screen {
 		g.pose().translate(width / 2f, height / 2f - 86 + (float) Math.sin(t * 1.5) * 2);
 		g.pose().scale(4f);
 		g.centeredText(font, "FORJA", 1, 1, 0xFF5A1E00);
-		g.centeredText(font, "FORJA", 0, 0, 0xFFFFA21A);
+		g.centeredText(font, "FORJA", 0, 0, ForjaClientClient.theme());
 		g.pose().popMatrix();
 		g.centeredText(font, "C  L  I  E  N  T", width / 2, height / 2 - 46, 0xFFFFE0B0);
 		String version = FabricLoader.getInstance().getModContainer(ForjaClient.MOD_ID).orElseThrow()
@@ -119,10 +119,10 @@ public class ForjaTitleScreen extends Screen {
 			x -= grow;
 			int w = width + grow * 2;
 			round(g, x + 1, y + 2, w, height, 0x70000000);
-			round(g, x, y, w, height, over ? 0xFFFFB02E : 0xFF5C3A28);
+			round(g, x, y, w, height, over ? ForjaClientClient.theme() : 0xFF5C3A28);
 			round(g, x + 1, y + 1, w - 2, height - 2, 0xF0181216);
 			g.fillGradient(x + 2, y + 2, x + w - 2, y + height - 2,
-					(int) (40 + 150 * glow) << 24 | 0xC85000, (int) (20 + 90 * glow) << 24 | 0x702000);
+					(int) (40 + 150 * glow) << 24 | (ForjaClientClient.theme() & 0xFFFFFF), (int) (20 + 90 * glow) << 24 | 0x702000);
 			var font = Minecraft.getInstance().font;
 			String label = getMessage().getString();
 			int textColor = over ? 0xFFFFE08A : 0xFFFFFFFF;
@@ -132,7 +132,7 @@ public class ForjaTitleScreen extends Screen {
 				g.text(font, label.substring(0, label.lastIndexOf(':')), x + 6, y + (height - 8) / 2, textColor);
 				int sx = x + w - 24;
 				int sy = y + (height - 9) / 2;
-				round(g, sx, sy, 19, 9, on ? 0xFFE07A10 : 0xFF45404A);
+				round(g, sx, sy, 19, 9, on ? ForjaClientClient.theme() : 0xFF45404A);
 				round(g, on ? sx + 11 : sx + 1, sy + 1, 7, 7, 0xFFFFFFFF);
 			} else {
 				g.centeredText(font, label, x + w / 2, y + (height - 8) / 2, textColor);
